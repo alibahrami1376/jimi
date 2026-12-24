@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Jimi: web workspace
+node_modules/
+*.tsbuildinfo
+# The Python "lib/" rule above must not hide web source folders.
+!apps/web/src/**/lib/
+
+# Jimi: import-linter
+.import_linter_cache/
+.grimp_cache/

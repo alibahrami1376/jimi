@@ -1,0 +1,18 @@
+[project]
+name = "jimi-core"
+version = "0.1.0"
+description = "The Jimi API server."
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20",
+    "asyncpg>=0.32",
+    "fastapi>=0.168",
+    "pydantic>=2.14",
+    "pydantic-settings>=2.16",
+    "sqlalchemy[asyncio]>=2.1",
+    "uvicorn>=0.58",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.15"]
+build-backend = "uv_build"
