@@ -8,6 +8,7 @@ from pydantic import AfterValidator, BaseModel, StringConstraints
 
 from jimi_module_chat.answers import AlreadyAnsweringError, Answers
 from jimi_module_chat.store import Conversation, Message, MessageState, Store
+from jimi_module_chat.usage import UsageReader
 
 
 def _without_nul(value: str) -> str:
@@ -44,7 +45,9 @@ def _not_found() -> HTTPException:
     return HTTPException(404, "There is no such conversation.")
 
 
-def create_router(store: Store, answers: Answers, models: ModelGateway) -> APIRouter:
+def create_router(
+    store: Store, answers: Answers, models: ModelGateway, usage: UsageReader
+) -> APIRouter:
     router = APIRouter()
 
     @router.get("/model")
@@ -70,6 +73,7 @@ def create_router(store: Store, answers: Answers, models: ModelGateway) -> APIRo
         for message in messages:
             if message.state is MessageState.ANSWERING and not active:
                 message.state = MessageState.INTERRUPTED
+        await usage.fill(messages)
         return ConversationWithMessages(**conversation.model_dump(), messages=messages)
 
     @router.patch("/conversations/{id}")

@@ -67,6 +67,11 @@ def test_conversation_is_answered_and_kept(client: TestClient) -> None:
     assert (user["role"], user["text"]) == ("user", "  سلام   دنیا\n<b>hi</b>")
     assert (reply["role"], reply["state"], reply["text"]) == ("assistant", "complete", text)
     assert reply["run_id"]
+    # The test model reports no tokens, and none are made up.
+    assert reply["usage"] == got[-1]["reply"]["usage"]
+    assert reply["usage"]["duration_ms"] >= 0
+    assert reply["usage"]["input_tokens"] is reply["usage"]["output_tokens"] is None
+    assert got[0]["reply"]["usage"] is user["usage"] is None
     assert client.get(f"{URL}/conversations").json()[0]["id"] == id
 
 
@@ -98,6 +103,7 @@ def test_failed_reply_keeps_its_text(client: TestClient) -> None:
     end = send(client, id, "hello")[-1]
     assert (end["reply"]["state"], end["reply"]["error"]) == ("failed", "network")
     assert end["reply"]["text"]
+    assert end["reply"]["usage"]["duration_ms"] >= 0
     assert read(client, id)["messages"][-1] == end["reply"]
 
     use_model(client, "normal")
@@ -111,6 +117,7 @@ def test_missing_key_is_reported(client: TestClient) -> None:
     assert state == {"model": "any", "is_test": False, "problem": "missing_key"}
     id = create(client)
     assert send(client, id, "hello")[-1]["reply"]["error"] == "missing_key"
+    assert read(client, id)["messages"][-1]["usage"] is None  # no call was made
 
 
 def test_stop_and_second_send(live: httpx2.Client, client: TestClient) -> None:

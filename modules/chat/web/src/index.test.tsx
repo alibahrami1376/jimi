@@ -88,6 +88,7 @@ const message = (values: Partial<Message>): Message => ({
   state: "complete",
   error: null,
   cut_short: false,
+  usage: null,
   ...values,
 });
 
@@ -150,6 +151,7 @@ test("a reply arrives in parts and the conversation appears in the list", async 
     api.close();
   });
   await screen.findByRole("button", { name: "Send" });
+  expect(screen.queryByText(/tokens/)).toBeNull();
   expect(screen.getByText("بر تو").tagName).toBe("STRONG");
   expect(log.getAttribute("aria-busy")).toBe("false");
 });
@@ -164,6 +166,7 @@ test("Shift+Enter, and Enter while composing, do not send", async () => {
 });
 
 test("Stop asks the server, and the text so far stays", async () => {
+  const usage = { duration_ms: 2345, input_tokens: 1234, output_tokens: null };
   await send("hello");
   act(() => {
     api.push({ type: "delta", text: "half" });
@@ -172,9 +175,12 @@ test("Stop asks the server, and the text so far stays", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(api.calls.at(-1)).toBe("POST /conversations/c1/stop");
   act(() => {
-    api.push({ type: "end", reply: message({ id: 2, text: "half", state: "stopped" }) });
+    api.push({ type: "end", reply: message({ id: 2, text: "half", state: "stopped", usage }) });
   });
   await screen.findByText("Stopped.");
+  expect(screen.getByText("2.3 s")).toBeTruthy();
+  expect(screen.getByText("Input tokens: 1,234")).toBeTruthy();
+  expect(screen.getByText("Output tokens: unknown")).toBeTruthy();
   expect(screen.getByText("half")).toBeTruthy();
 });
 

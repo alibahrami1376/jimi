@@ -1,7 +1,7 @@
 """Small fakes that show each contract can be implemented and used as documented."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +57,9 @@ class Runs:
 
     async def get(self, run_id: UUID) -> Run | None:
         return next((run for run in self.runs if run.id == run_id), None)
+
+    async def get_many(self, run_ids: Collection[UUID]) -> dict[UUID, Run]:
+        return {run.id: run for run in self.runs if run.id in run_ids}
 
     async def list_recent(self, *, limit: int = 50) -> list[Run]:
         return self.runs[:limit]
@@ -169,6 +172,7 @@ async def test_reader_and_settings() -> None:
     assert await runs.get(run.id) == run
     assert await runs.get(uuid4()) is None
     assert await runs.list_recent() == [run]
+    assert await runs.get_many([run.id]) == {run.id: run}
 
     settings: SettingsStore = Settings()
     await settings.set("theme", {"dark": True})

@@ -8,6 +8,13 @@ export interface Conversation {
   title: string;
 }
 
+/** What a reply took. `null` is unknown. */
+export interface Usage {
+  duration_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+}
+
 export interface Message {
   id: number;
   role: "user" | "assistant";
@@ -15,6 +22,8 @@ export interface Message {
   state: "complete" | "answering" | "stopped" | "failed" | "interrupted";
   error: string | null;
   cut_short: boolean;
+  /** `null` until the reply ends, and when no call was made. */
+  usage: Usage | null;
 }
 
 export interface ModelState {

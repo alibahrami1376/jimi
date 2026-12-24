@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Collection
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -75,6 +76,14 @@ class ModuleRuns:
             rows = await connection.execute(self._query.where(runs.c.id == run_id))
             row = rows.mappings().first()
         return Run.model_validate(dict(row)) if row else None
+
+    async def get_many(self, run_ids: Collection[UUID]) -> dict[UUID, Run]:
+        if not run_ids:
+            return {}
+        async with core_transaction(self._engine) as connection:
+            rows = await connection.execute(self._query.where(runs.c.id.in_(run_ids)))
+            found = [Run.model_validate(dict(row)) for row in rows.mappings()]
+        return {run.id: run for run in found}
 
     async def list_recent(self, *, limit: int = 50) -> list[Run]:
         query = self._query.order_by(runs.c.started_at.desc(), runs.c.id).limit(limit)

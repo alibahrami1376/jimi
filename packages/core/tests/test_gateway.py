@@ -228,6 +228,9 @@ async def test_open_runs_become_interrupted_at_the_next_start(service: ModelServ
     assert run
     assert run.status is RunStatus.INTERRUPTED
     assert await ModuleRuns(engine, "other").get(run_id) is None
+    assert await ModuleRuns(engine, "other").get_many([run_id]) == {}
+    assert await runs.get_many([run_id, uuid4()]) == {run_id: await runs.get(run_id)}
+    assert await runs.get_many([]) == {}
     assert await ModuleRuns(engine, "other").list_recent() == []
 
 

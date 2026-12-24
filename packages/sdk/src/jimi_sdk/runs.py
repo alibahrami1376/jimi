@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
@@ -38,6 +39,10 @@ class RunReader(Protocol):
     """Read-only access to the module's own runs."""
 
     async def get(self, run_id: UUID) -> Run | None: ...
+
+    async def get_many(self, run_ids: Collection[UUID]) -> dict[UUID, Run]:
+        """Return the runs by id, read in one go. Unknown ids are left out."""
+        ...
 
     async def list_recent(self, *, limit: int = 50) -> list[Run]:
         """Return runs, newest first."""
