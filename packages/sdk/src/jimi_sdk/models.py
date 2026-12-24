@@ -28,6 +28,8 @@ class ModelErrorCode(StrEnum):
     NOT_CONFIGURED = "not_configured"
     MISSING_KEY = "missing_key"
     WRONG_KEY = "wrong_key"
+    OPENAI_KEY_NOT_USED = "openai_key_not_used"
+    """A custom address refused the call, and only the key for OpenAI itself is set."""
     UNKNOWN_MODEL = "unknown_model"
     RATE_LIMITED = "rate_limited"
     NO_CREDIT = "no_credit"

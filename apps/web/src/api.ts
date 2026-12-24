@@ -52,6 +52,7 @@ export type ModelErrorCode =
   | "not_configured"
   | "missing_key"
   | "wrong_key"
+  | "openai_key_not_used"
   | "unknown_model"
   | "rate_limited"
   | "no_credit"

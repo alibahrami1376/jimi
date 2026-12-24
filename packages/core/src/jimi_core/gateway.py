@@ -173,6 +173,16 @@ class ModelService:
             return ModelErrorCode.MISSING_KEY
         return None
 
+    def _explain(self, code: ModelErrorCode, connection: Connection) -> ModelErrorCode:
+        only_openai_key = (
+            connection.type is ConnectionType.OPENAI_COMPATIBLE
+            and not self._settings.openai_compatible_api_key
+            and self._settings.openai_api_key
+        )
+        if code is ModelErrorCode.WRONG_KEY and only_openai_key:
+            return ModelErrorCode.OPENAI_KEY_NOT_USED
+        return code
+
     async def stream(
         self,
         module_id: str,
@@ -226,7 +236,7 @@ class ModelService:
                     output_tokens=usage["output_tokens"] if usage else None,
                 )
         except Exception as error:
-            end = failed(classify(error))
+            end = failed(self._explain(classify(error), connection))
             # The error's text may quote the key or the conversation, so it is left out.
             logger.warning(
                 "Run %s failed: %s (%s, status %s)",

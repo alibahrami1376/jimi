@@ -9,6 +9,9 @@ MESSAGES = {
     ModelErrorCode.NOT_CONFIGURED: "No model is connected.",
     ModelErrorCode.MISSING_KEY: "The key for this connection is not set.",
     ModelErrorCode.WRONG_KEY: "The provider refused the key.",
+    ModelErrorCode.OPENAI_KEY_NOT_USED: (
+        "A custom address uses OPENAI_COMPATIBLE_API_KEY, which is not set."
+    ),
     ModelErrorCode.UNKNOWN_MODEL: "The provider does not know this model.",
     ModelErrorCode.RATE_LIMITED: "The provider received too many requests.",
     ModelErrorCode.NO_CREDIT: "The provider account has no credit left.",

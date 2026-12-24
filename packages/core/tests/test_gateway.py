@@ -318,3 +318,20 @@ async def test_openai_key_never_goes_to_an_address_from_the_environment(
     [(_, headers, _)] = provider.requests
     assert KEYS[ConnectionType.OPENAI] not in str(headers)
     assert KEYS[ConnectionType.OPENAI_COMPATIBLE] in str(headers)
+
+
+async def test_refused_custom_address_names_its_own_key(
+    migrated_url: URL, provider: Provider
+) -> None:
+    engine = create_engine(migrated_url)
+    openai_key = KEYS[ConnectionType.OPENAI]
+    settings = make_settings(migrated_url, openai_api_key=SecretStr(openai_key))
+    connection = connect(ConnectionType.OPENAI_COMPATIBLE, "bad-key", provider)
+    try:
+        events, _ = await collect(ModelService(engine, settings), connection)
+    finally:
+        await engine.dispose()
+    assert isinstance(events[-1], ModelFailed)
+    assert events[-1].code is ModelErrorCode.OPENAI_KEY_NOT_USED
+    assert "OPENAI_COMPATIBLE_API_KEY" in events[-1].message
+    assert openai_key not in str(provider.requests)

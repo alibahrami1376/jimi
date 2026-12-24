@@ -47,6 +47,7 @@
   "error.not_configured": "No model is connected. Open Settings and choose one.",
   "error.missing_key": "The key was not set, so nothing was sent. Settings shows what to do.",
   "error.wrong_key": "The provider refused the key. Check it in the .env file, then restart Jimi.",
+  "error.openai_key_not_used": "The address refused the request without a key. Put its key in OPENAI_COMPATIBLE_API_KEY in the .env file, then restart Jimi. OPENAI_API_KEY is sent only to OpenAI itself.",
   "error.unknown_model": "The provider does not know this model. Check its name in Settings.",
   "error.rate_limited": "The provider is receiving too many requests. Wait a little, then try again.",
   "error.no_credit": "The provider account has no credit left.",

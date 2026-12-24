@@ -20,6 +20,7 @@ const OPTIONS = [
 
 let connection: Connection | null;
 let environment: ModelSettings["environment"];
+let options: ConnectionOption[];
 let environmentError: ModelSettings["environment_error"];
 let sent: [string, unknown][];
 let testAnswer: () => Response;
@@ -28,6 +29,7 @@ beforeEach(() => {
   connection = null;
   environment = {};
   environmentError = null;
+  options = OPTIONS;
   sent = [];
   testAnswer = () => Response.json({ error: null });
   // Radix measures radio buttons inside a form, which jsdom cannot do.
@@ -50,7 +52,7 @@ beforeEach(() => {
         connection: connection ?? { type: null, model: null, address: null },
         environment,
         environment_error: environmentError,
-        options: OPTIONS,
+        options,
       }),
     );
   });
@@ -135,4 +137,16 @@ test("a mistake in .env is explained instead of the form", async () => {
   render(<ModelCard />);
   expect((await screen.findByRole("alert")).textContent).toContain("JIMI_MODEL_BASE_URL");
   expect(screen.queryByLabelText("Model name")).toBeNull();
+});
+
+test("a custom address says that it does not use the OpenAI key", async () => {
+  connection = { type: "openai_compatible", model: "m", address: "https://host/v1" };
+  options = [option("openai", "OPENAI_API_KEY", true), ...OPTIONS.slice(1)];
+  testAnswer = () => Response.json({ error: "openai_key_not_used" });
+  render(<ModelCard />);
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "A custom address uses OPENAI_COMPATIBLE_API_KEY",
+  );
+  fireEvent.click(button("Test connection"));
+  await screen.findByText(/refused the request without a key/);
 });

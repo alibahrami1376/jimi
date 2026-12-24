@@ -27,11 +27,14 @@ type Status =
   | { kind: "testing" | "testPassed" | "testUnavailable" }
   | { kind: "testFailed"; error: ModelErrorCode };
 
-function KeyLine({ option }: { option: ConnectionOption }) {
+function KeyLine({ option, openaiKeySet }: { option: ConnectionOption; openaiKeySet: boolean }) {
   const { t } = useTranslation();
   const { key_variable: variable, key_required: required, key_set: set } = option;
   if (variable === null) return null;
   if (set) return <p>{t("model.keySet", { variable })}</p>;
+  if (option.type === "openai_compatible" && openaiKeySet) {
+    return <Alert>{t("model.openaiKeyNotUsed")}</Alert>;
+  }
   return required ? (
     <Alert>{t("model.keyMissing", { variable })}</Alert>
   ) : (
@@ -170,7 +173,12 @@ function ModelForm({ connection, environment, options }: ModelSettings) {
           }}
         />
       )}
-      {option && <KeyLine option={option} />}
+      {option && (
+        <KeyLine
+          option={option}
+          openaiKeySet={options.some((known) => known.type === "openai" && known.key_set)}
+        />
+      )}
       <div className="grid gap-item">
         <div className="flex flex-wrap gap-2">
           {!nothingToSave && (
