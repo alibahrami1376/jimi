@@ -18,8 +18,47 @@ export interface AppSettings {
   theme: Theme;
 }
 
-async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const init: RequestInit = { method, cache: "no-store", signal: AbortSignal.timeout(8000) };
+export type ConnectionType = "openai" | "openai_compatible" | "anthropic" | "google" | "test";
+
+export interface Connection {
+  type: ConnectionType;
+  model: string;
+  address: string | null;
+}
+
+export interface ConnectionOption {
+  type: ConnectionType;
+  key_variable: string | null;
+  key_required: boolean;
+  key_set: boolean;
+}
+
+export interface ModelSettings {
+  connection: Connection | null;
+  options: ConnectionOption[];
+}
+
+export type ModelErrorCode =
+  | "not_configured"
+  | "missing_key"
+  | "wrong_key"
+  | "unknown_model"
+  | "rate_limited"
+  | "no_credit"
+  | "too_long"
+  | "rejected"
+  | "network"
+  | "timeout"
+  | "provider_error"
+  | "internal";
+
+async function call<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  timeout = 8000,
+): Promise<T> {
+  const init: RequestInit = { method, cache: "no-store", signal: AbortSignal.timeout(timeout) };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(body);
@@ -38,3 +77,12 @@ export const getSettings = () => call<AppSettings>("/api/settings");
 
 export const putSettings = (settings: AppSettings) =>
   call<AppSettings>("/api/settings", "PUT", settings);
+
+export const getModel = () => call<ModelSettings>("/api/model");
+
+export const putModel = (connection: Connection) =>
+  call<ModelSettings>("/api/model", "PUT", connection);
+
+// The server gives up on a silent provider after three minutes and says so. Wait for that.
+export const testModel = (connection: Connection) =>
+  call<{ error: ModelErrorCode | null }>("/api/model/test", "POST", connection, 200_000);

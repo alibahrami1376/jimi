@@ -31,13 +31,70 @@ export function useModuleText(moduleId: string) {
     translate(key, { ...values, ns: moduleId });
 }
 
+/** The module's API answered with an error status. */
+export class ModuleRequestError extends Error {
+  readonly status: number;
+
+  constructor(path: string, status: number) {
+    super(`${path} answered ${String(status)}`);
+    this.status = status;
+  }
+}
+
+export interface ModuleRequest extends Omit<RequestInit, "body"> {
+  /** Sent as the JSON body. */
+  json?: unknown;
+}
+
+async function request(
+  moduleId: string,
+  path: string,
+  { json, ...init }: ModuleRequest,
+): Promise<Response> {
+  const response = await fetch(
+    `/api/modules/${moduleId}${path}`,
+    json === undefined
+      ? init
+      : { ...init, headers: { "Content-Type": "application/json" }, body: JSON.stringify(json) },
+  );
+  if (!response.ok) throw new ModuleRequestError(path, response.status);
+  return response;
+}
+
 /** Calls the module's own API, for example `callModule("notes", "/items")`. */
 export async function callModule<T>(
   moduleId: string,
   path: `/${string}`,
-  init?: RequestInit,
+  init: ModuleRequest = {},
 ): Promise<T> {
-  const response = await fetch(`/api/modules/${moduleId}${path}`, init);
-  if (!response.ok) throw new Error(`${path} answered ${String(response.status)}`);
-  return (await response.json()) as T;
+  const response = await request(moduleId, path, init);
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+/**
+ * Calls an API route that answers with server-sent events, and yields the JSON in each one.
+ * Leaving the loop early, or aborting `init.signal`, closes the connection.
+ */
+export async function* streamModule<T>(
+  moduleId: string,
+  path: `/${string}`,
+  init: ModuleRequest = {},
+): AsyncGenerator<T, void> {
+  const response = await request(moduleId, path, init);
+  if (!response.body) return;
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let waiting = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      const events = (waiting + value).split("\n\n");
+      waiting = events.pop() ?? "";
+      for (const event of events) {
+        if (event.startsWith("data: ")) yield JSON.parse(event.slice("data: ".length)) as T;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
 }

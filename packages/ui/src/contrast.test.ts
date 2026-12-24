@@ -38,6 +38,7 @@ const PAIRS: [string, string, number][] = [
   ["primary-foreground", "primary", TEXT],
   ["accent-foreground", "accent", TEXT],
   ["destructive", "card", TEXT],
+  ["background", "destructive", TEXT],
   ["success", "card", TEXT],
   ["warning", "card", TEXT],
   ["input", "background", CONTROL],

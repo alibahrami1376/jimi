@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   CardTitle,
+  ConfirmDialog,
   DirectionProvider,
   EmptyState,
   Page,
@@ -13,7 +14,10 @@ import {
   Spinner,
   StatusDot,
   Switch,
+  TextArea,
+  TextField,
 } from "@jimi/ui";
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import "./index.css";
@@ -38,6 +42,7 @@ const COLORS = [
 
 function Samples({ theme, dir }: { theme: "light" | "dark"; dir: "ltr" | "rtl" }) {
   const { title, text, action, other } = SAMPLES[dir];
+  const [asking, setAsking] = useState(false);
   return (
     <DirectionProvider dir={dir}>
       <div dir={dir} className={`${theme} bg-background text-foreground`}>
@@ -58,6 +63,14 @@ function Samples({ theme, dir }: { theme: "light" | "dark"; dir: "ltr" | "rtl" }
                 {other}
               </Button>
               <Button disabled>{action}</Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  setAsking(true);
+                }}
+              >
+                {action}
+              </Button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge>{action}</Badge>
@@ -76,6 +89,8 @@ function Samples({ theme, dir }: { theme: "light" | "dark"; dir: "ltr" | "rtl" }
               <RadioItem value="a">{action}</RadioItem>
               <RadioItem value="b">{other}</RadioItem>
             </RadioGroup>
+            <TextField label={title} hint={text} defaultValue={action} />
+            <TextArea aria-label={title} defaultValue={text} />
             <Spinner label={text} />
           </Card>
           <Alert
@@ -88,6 +103,16 @@ function Samples({ theme, dir }: { theme: "light" | "dark"; dir: "ltr" | "rtl" }
             {text}
           </Alert>
           <EmptyState title={title}>{text}</EmptyState>
+          <ConfirmDialog
+            open={asking}
+            onOpenChange={setAsking}
+            title={title}
+            confirm={action}
+            cancel={other}
+            onConfirm={() => undefined}
+          >
+            {text}
+          </ConfirmDialog>
         </Page>
       </div>
     </DirectionProvider>

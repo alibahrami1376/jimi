@@ -51,6 +51,57 @@
     "system": "Same as the system",
     "saveFailed": "The theme is on in this browser, but it could not be saved on the server."
   },
+  "model": {
+    "heading": "Model",
+    "intro": "One model at a time. Every module that talks to a model uses this one.",
+    "loading": "Loading the model settings…",
+    "loadFailed": "The model settings could not be loaded.",
+    "retry": "Try again",
+    "typeLabel": "Connection type",
+    "type": {
+      "openai": "OpenAI",
+      "openai_compatible": "OpenAI-compatible address, for example Ollama on this computer",
+      "anthropic": "Anthropic",
+      "google": "Google Gemini",
+      "test": "Test model: answers without any provider, for trying Jimi out"
+    },
+    "name": "Model name",
+    "example": {
+      "openai": "Written exactly as OpenAI writes it, for example gpt-6-luna.",
+      "openai_compatible": "Written exactly as your server writes it, for example qwen3:8b.",
+      "anthropic": "Written exactly as Anthropic writes it, for example claude-sonnet-5-6.",
+      "google": "Written exactly as Google writes it, for example gemini-3.5-flash-lite.",
+      "test": "“normal” answers, “slow” leaves time to press Stop, and “error” breaks off midway."
+    },
+    "address": "Address",
+    "addressHint": "For Ollama on this computer: http://127.0.0.1:11434/v1. Your messages, and OPENAI_COMPATIBLE_API_KEY if it is set, are sent to this address.",
+    "keySet": "{{variable}} is set.",
+    "keyMissing": "{{variable}} is not set. Add it to the .env file, then restart Jimi.",
+    "keyOptional": "{{variable}} is not set. A server on your own computer usually needs no key. If yours does, add it to the .env file, then restart Jimi.",
+    "save": "Save",
+    "saved": "Saved.",
+    "saveFailed": "Nothing was saved. Check the model name and the address.",
+    "test": "Test connection",
+    "testHint": "Test connection sends one short request to the provider, which costs a very small amount on a paid account. It uses the values above, saved or not.",
+    "testHintFree": "Test connection asks the test model. Nothing leaves this computer.",
+    "testing": "Waiting for the model…",
+    "testPassed": "The model answered.",
+    "testUnavailable": "The test could not be started. Check the model name and the address.",
+    "error": {
+      "not_configured": "No model is connected.",
+      "missing_key": "The key is not set, so nothing was sent.",
+      "wrong_key": "The provider refused the key. Check it in the .env file, then restart Jimi.",
+      "unknown_model": "The provider does not know this model name, or this address.",
+      "rate_limited": "The provider is receiving too many requests. Wait a little, then try again.",
+      "no_credit": "The provider account has no credit left.",
+      "too_long": "The request is too long for this model.",
+      "rejected": "The provider rejected the request. This model may not support chat.",
+      "network": "The provider could not be reached. Check the address and your internet connection.",
+      "timeout": "The provider took too long to answer.",
+      "provider_error": "The provider had an error. Try again later.",
+      "internal": "Jimi could not make the call. The API log has the details."
+    }
+  },
   "crash": {
     "page": "This page stopped working. Your other tabs are fine.",
     "card": "{{name}} could not show its card.",

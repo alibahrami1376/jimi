@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { Theme } from "../api";
 import { useTheme } from "../theme";
+import { ModelCard } from "./ModelCard";
 
 const THEMES: Theme[] = ["system", "light", "dark"];
 
@@ -30,6 +31,7 @@ export function SettingsPage() {
         </RadioGroup>
         {saveFailed && <Alert>{t("settings.saveFailed")}</Alert>}
       </Card>
+      <ModelCard />
     </Page>
   );
 }
