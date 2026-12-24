@@ -1,5 +1,5 @@
 from importlib.metadata import version as installed_version
-from typing import Annotated
+from typing import Annotated, Literal
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
@@ -23,7 +23,11 @@ ModuleId = Annotated[
     AfterValidator(_check_not_reserved),
 ]
 ModuleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
-Permission = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$")]
+Permission = Literal[
+    "models:use",  # ModuleContext.models: send text to the connected model, which may cost money
+    "runs:read",  # ModuleContext.runs: read the records of the module's own model calls
+    "settings:use",  # ModuleContext.settings: keep the module's own settings
+]
 
 
 class ModuleManifest(BaseModel):
@@ -37,7 +41,7 @@ class ModuleManifest(BaseModel):
     sdk_version: str
     """Range of supported SDK versions, for example ``>=0.1,<0.2``."""
     permissions: frozenset[Permission] = frozenset()
-    """Requested permissions, each written as ``area:action``."""
+    """What the module needs. ModuleContext refuses anything that is not listed here."""
 
     @field_validator("version")
     @classmethod

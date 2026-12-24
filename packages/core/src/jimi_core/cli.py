@@ -12,9 +12,9 @@ def main() -> None:
     commands.add_parser("migrate", help="update the database for the core and every module")
     parser.parse_args()
 
-    url = load_settings().sqlalchemy_url
-    configure_logging(url)
-    failed = migrate_all(url)
+    settings = load_settings()
+    configure_logging(settings.secrets)
+    failed = migrate_all(settings)
     if failed:
         sys.exit(f"These modules were not migrated: {', '.join(failed)}. See the errors above.")
     print("The database is up to date.")

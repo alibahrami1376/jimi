@@ -1,0 +1,70 @@
+from fastapi import APIRouter, HTTPException, Request
+from jimi_sdk import CancellationToken, ModelErrorCode, ModelFailed, ModelMessage, ModelRequest
+from pydantic import BaseModel
+
+from jimi_core.connections import Connection, ConnectionType, key_for
+from jimi_core.gateway import ModelService
+
+router = APIRouter(prefix="/api/model")
+
+
+class ConnectionOption(BaseModel):
+    type: ConnectionType
+    key_variable: str | None
+    key_required: bool
+    key_set: bool
+    """Whether there is a key. The key itself never leaves the server."""
+
+
+class ModelSettings(BaseModel):
+    connection: Connection | None
+    options: list[ConnectionOption]
+
+
+class TestResult(BaseModel):
+    error: ModelErrorCode | None
+
+
+def _option(type: ConnectionType, request: Request) -> ConnectionOption:
+    key = key_for(type, request.app.state.settings)
+    return ConnectionOption(
+        type=type,
+        key_variable=key.variable if key else None,
+        key_required=key is not None and key.required,
+        key_set=key is not None and key.value is not None,
+    )
+
+
+def _check_offered(models: ModelService, connection: Connection) -> None:
+    if not models.is_offered(connection.type):
+        raise HTTPException(409, "The test model is switched off. Set JIMI_TEST_MODEL=true.")
+
+
+@router.get("")
+async def get_model(request: Request) -> ModelSettings:
+    models: ModelService = request.app.state.models
+    connection = await models.get_connection()
+    options = [_option(type, request) for type in ConnectionType if models.is_offered(type)]
+    return ModelSettings(connection=connection, options=options)
+
+
+@router.put("")
+async def put_model(connection: Connection, request: Request) -> ModelSettings:
+    models: ModelService = request.app.state.models
+    _check_offered(models, connection)
+    await models.set_connection(connection)
+    return await get_model(request)
+
+
+@router.post("/test")
+async def test_model(connection: Connection, request: Request) -> TestResult:
+    """Send one small request with these values, without saving them."""
+    models: ModelService = request.app.state.models
+    _check_offered(models, connection)
+    message = ModelMessage(role="user", content="Reply with the single word OK.")
+    call = ModelRequest(messages=(message,))
+    error: ModelErrorCode | None = None
+    async for event in models.stream("core", connection, call, CancellationToken()):
+        if isinstance(event, ModelFailed):
+            error = event.code
+    return TestResult(error=error)

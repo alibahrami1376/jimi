@@ -2,16 +2,14 @@ import socket
 import time
 
 import pytest
+from database_guard import make_settings
 from fastapi.testclient import TestClient
 from jimi_core.app import create_app
-from jimi_core.config import Settings
-from pydantic import SecretStr
 from sqlalchemy import URL
 
 
 def client_for(url: URL) -> TestClient:
-    secret = SecretStr(url.render_as_string(hide_password=False))
-    return TestClient(create_app(Settings(database_url=secret), ()), base_url="http://127.0.0.1")
+    return TestClient(create_app(make_settings(url), ()), base_url="http://127.0.0.1")
 
 
 def test_healthy(database_url: URL) -> None:

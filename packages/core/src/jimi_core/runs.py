@@ -1,0 +1,83 @@
+"""Keeps one record per model call, without the text of the call."""
+
+import asyncio
+import logging
+from datetime import UTC, datetime
+from uuid import UUID
+
+from jimi_sdk import Run, RunStatus
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from jimi_core.connections import Connection
+from jimi_core.database import DatabaseUnavailableError, core_transaction
+from jimi_core.tables import runs
+
+logger = logging.getLogger(__name__)
+
+RUN_COLUMNS = [runs.c[name] for name in Run.model_fields]
+
+
+class RunRecorder:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+        self._recovered = False
+        self._lock = asyncio.Lock()
+
+    async def recover(self) -> None:
+        """Once per start: a run still open in the database belonged to a process that died."""
+        async with self._lock:
+            if self._recovered:
+                return
+            async with core_transaction(self._engine) as connection:
+                await connection.execute(
+                    update(runs)
+                    .where(runs.c.status == RunStatus.RUNNING)
+                    .values(status=RunStatus.INTERRUPTED)
+                )
+            self._recovered = True
+
+    async def start(self, run_id: UUID, module_id: str, model: Connection) -> None:
+        await self.recover()
+        async with core_transaction(self._engine) as connection:
+            await connection.execute(
+                runs.insert().values(
+                    id=run_id,
+                    module_id=module_id,
+                    connection=model.type.value,
+                    model=model.model,
+                    address=model.address,
+                    status=RunStatus.RUNNING,
+                    started_at=datetime.now(UTC),
+                )
+            )
+
+    async def finish(self, run_id: UUID, status: RunStatus, **details: str | int | None) -> None:
+        try:
+            async with core_transaction(self._engine) as connection:
+                await connection.execute(
+                    update(runs).where(runs.c.id == run_id).values(status=status, **details)
+                )
+        except DatabaseUnavailableError:
+            # The answer itself is fine. The next start marks the run as interrupted.
+            logger.error("The end of run %s could not be recorded", run_id)
+
+
+class ModuleRuns:
+    """Implements ``jimi_sdk.RunReader`` for one module."""
+
+    def __init__(self, engine: AsyncEngine, module_id: str) -> None:
+        self._engine = engine
+        self._query = select(*RUN_COLUMNS).where(runs.c.module_id == module_id)
+
+    async def get(self, run_id: UUID) -> Run | None:
+        async with core_transaction(self._engine) as connection:
+            rows = await connection.execute(self._query.where(runs.c.id == run_id))
+            row = rows.mappings().first()
+        return Run.model_validate(dict(row)) if row else None
+
+    async def list_recent(self, *, limit: int = 50) -> list[Run]:
+        query = self._query.order_by(runs.c.started_at.desc(), runs.c.id).limit(limit)
+        async with core_transaction(self._engine) as connection:
+            rows = (await connection.execute(query)).mappings().all()
+        return [Run.model_validate(dict(row)) for row in rows]

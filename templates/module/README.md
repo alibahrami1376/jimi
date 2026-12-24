@@ -8,4 +8,6 @@
 | `web/src/index.tsx` | The page, the Home card, and their text in `en.json`. |
 | `tests`, `web/src/*.test.tsx` | Tests. |
 
+To use the model, the module's runs or its own settings, add `permissions=frozenset({"models:use"})`, with `runs:read` or `settings:use` as needed, to the manifest, and pass `context.models`, `context.runs` or `context.settings` on in `register`.
+
 To change the tables, add a revision file next to `0001_first.py`. Set its `down_revision` to the revision before it, then run `uv run jimi migrate`. Never edit a revision that has already run.

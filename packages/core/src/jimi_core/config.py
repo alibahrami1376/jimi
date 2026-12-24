@@ -9,10 +9,25 @@ class Settings(BaseSettings):
 
     # Hiding input keeps a mistyped DATABASE_URL, password included, out of errors.
     model_config = SettingsConfigDict(
-        env_file=".env", extra="ignore", frozen=True, hide_input_in_errors=True
+        env_file=".env",
+        env_ignore_empty=True,
+        extra="ignore",
+        frozen=True,
+        hide_input_in_errors=True,
     )
 
     database_url: SecretStr
+
+    # Model keys live only here: never in the database, the logs or an API response.
+    openai_api_key: SecretStr | None = None
+    openai_compatible_api_key: SecretStr | None = None
+    anthropic_api_key: SecretStr | None = None
+    google_api_key: SecretStr | None = None
+
+    jimi_test_model: bool = False
+    """Offers the built-in test model in Settings."""
+    jimi_langsmith_tracing: bool = False
+    """Lets LangChain send whole conversations to LangSmith."""
 
     @field_validator("database_url")
     @classmethod
@@ -30,6 +45,18 @@ class Settings(BaseSettings):
     @property
     def sqlalchemy_url(self) -> URL:
         return make_url(self.database_url.get_secret_value())
+
+    @property
+    def secrets(self) -> list[str]:
+        """Everything that must never appear in a log."""
+        keys = (
+            self.openai_api_key,
+            self.openai_compatible_api_key,
+            self.anthropic_api_key,
+            self.google_api_key,
+        )
+        values = [key.get_secret_value() for key in keys if key]
+        return [*values, self.sqlalchemy_url.password or ""]
 
 
 def load_settings() -> Settings:

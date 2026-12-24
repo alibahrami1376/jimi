@@ -6,24 +6,36 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 
 class RunStatus(StrEnum):
-    QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
+    """Jimi stopped before the run could end."""
 
 
 class Run(BaseModel):
+    """The record of one model call. It never holds the text that was sent or received."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: UUID
+    connection: str
+    model: str
+    address: str | None = None
+    """Only for a custom address. The providers' own addresses are fixed."""
     status: RunStatus
-    created_at: AwareDatetime
-    finished_at: AwareDatetime | None = None
+    error: str | None = None
+    started_at: AwareDatetime
+    duration_ms: int | None = None
+    first_chunk_ms: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    finish_reason: str | None = None
 
 
 class RunReader(Protocol):
-    """Read-only access to runs."""
+    """Read-only access to the module's own runs."""
 
     async def get(self, run_id: UUID) -> Run | None: ...
 

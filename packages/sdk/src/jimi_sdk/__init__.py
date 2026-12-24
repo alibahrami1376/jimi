@@ -6,11 +6,13 @@ from jimi_sdk.models import (
     ModelCancelled,
     ModelCompleted,
     ModelDelta,
+    ModelErrorCode,
     ModelEvent,
     ModelFailed,
     ModelGateway,
     ModelMessage,
     ModelRequest,
+    ModelState,
 )
 from jimi_sdk.module import Module, ModuleContext, ModuleDatabase
 from jimi_sdk.runs import Run, RunReader, RunStatus
@@ -22,11 +24,13 @@ __all__ = [
     "ModelCancelled",
     "ModelCompleted",
     "ModelDelta",
+    "ModelErrorCode",
     "ModelEvent",
     "ModelFailed",
     "ModelGateway",
     "ModelMessage",
     "ModelRequest",
+    "ModelState",
     "Module",
     "ModuleContext",
     "ModuleDatabase",

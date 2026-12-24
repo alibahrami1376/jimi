@@ -1,6 +1,8 @@
 import asyncio
 from collections.abc import AsyncIterator
+from enum import StrEnum
 from typing import Annotated, Literal, Protocol
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,8 +17,26 @@ class ModelMessage(_Contract):
 
 
 class ModelRequest(_Contract):
-    model: str = Field(min_length=1)
+    """One call to the model that the owner has connected. Modules do not choose the model."""
+
     messages: tuple[ModelMessage, ...] = Field(min_length=1)
+    run_id: UUID = Field(default_factory=uuid4)
+    """The run's id, chosen by the caller so that it can be stored before the call starts."""
+
+
+class ModelErrorCode(StrEnum):
+    NOT_CONFIGURED = "not_configured"
+    MISSING_KEY = "missing_key"
+    WRONG_KEY = "wrong_key"
+    UNKNOWN_MODEL = "unknown_model"
+    RATE_LIMITED = "rate_limited"
+    NO_CREDIT = "no_credit"
+    TOO_LONG = "too_long"
+    REJECTED = "rejected"
+    NETWORK = "network"
+    TIMEOUT = "timeout"
+    PROVIDER_ERROR = "provider_error"
+    INTERNAL = "internal"
 
 
 class ModelDelta(_Contract):
@@ -26,11 +46,16 @@ class ModelDelta(_Contract):
 
 class ModelCompleted(_Contract):
     type: Literal["completed"] = "completed"
+    finish_reason: str | None = None
+    """``stop``, ``length`` when the answer was cut short, or the provider's own word."""
+    input_tokens: int | None = None
+    """As reported by the provider. ``None`` means unknown; it is never estimated."""
+    output_tokens: int | None = None
 
 
 class ModelFailed(_Contract):
     type: Literal["failed"] = "failed"
-    code: str
+    code: ModelErrorCode
     message: str
     """Safe to show to a person: never holds a secret or a raw provider response."""
 
@@ -43,6 +68,15 @@ ModelEvent = Annotated[
     ModelDelta | ModelCompleted | ModelFailed | ModelCancelled,
     Field(discriminator="type"),
 ]
+
+
+class ModelState(_Contract):
+    """Which model is connected, and what stops it from being used, if anything."""
+
+    model: str | None = None
+    is_test: bool = False
+    """True for the built-in test model, whose answers mean nothing."""
+    problem: Literal[ModelErrorCode.NOT_CONFIGURED, ModelErrorCode.MISSING_KEY] | None = None
 
 
 class CancellationToken:
@@ -63,6 +97,8 @@ class CancellationToken:
 
 
 class ModelGateway(Protocol):
+    async def state(self) -> ModelState: ...
+
     def stream(
         self, request: ModelRequest, *, cancellation: CancellationToken
     ) -> AsyncIterator[ModelEvent]:
@@ -71,6 +107,6 @@ class ModelGateway(Protocol):
         Yields any number of ``delta`` events, then exactly one of ``completed``,
         ``failed`` or ``cancelled``, and nothing after it. Provider errors arrive as
         ``failed`` and are not raised. A cancelled token ends the stream with
-        ``cancelled``.
+        ``cancelled``. Leaving the stream early also ends the call.
         """
         ...

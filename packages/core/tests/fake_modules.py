@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi import APIRouter
 from jimi_sdk import ModuleContext, ModuleManifest
+from pydantic import JsonValue
 from sqlalchemy import text
 
 MIGRATIONS = Path(__file__).parent / "fake_migrations"
@@ -54,3 +55,46 @@ future_sdk = Good("future", ">=99")
 fails_to_register = FailsToRegister("broken")
 wrong_schema = WrongSchema("wrong")
 not_a_module = object()
+
+
+class Asks:
+    """Asks for its own settings and for nothing else."""
+
+    manifest = ModuleManifest(
+        id="asks",
+        name="Asks",
+        version="1.0",
+        sdk_version=">=0.1",
+        permissions=frozenset({"settings:use"}),
+    )
+
+    def register(self, context: ModuleContext) -> None:
+        router = APIRouter()
+        settings = context.settings
+
+        def is_allowed(name: str) -> bool:
+            try:
+                getattr(context, name)
+            except PermissionError:
+                return False
+            return True
+
+        @router.get("/allowed")
+        async def allowed() -> dict[str, bool]:  # pyright: ignore[reportUnusedFunction]
+            return {name: is_allowed(name) for name in ("models", "runs", "settings")}
+
+        @router.post("/count")
+        async def count() -> JsonValue:  # pyright: ignore[reportUnusedFunction]
+            stored = await settings.get("count")
+            await settings.set("count", stored + 1 if isinstance(stored, int) else 1)
+            return await settings.get("count")
+
+        @router.delete("/count")
+        async def forget() -> JsonValue:  # pyright: ignore[reportUnusedFunction]
+            await settings.delete("count")
+            return await settings.get("count")
+
+        context.add_router(router)
+
+
+asks = Asks()

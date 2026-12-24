@@ -2,8 +2,6 @@ import logging
 from collections.abc import Iterable
 from urllib.parse import quote, quote_plus
 
-from sqlalchemy import URL
-
 
 class RedactingFormatter(logging.Formatter):
     """Replaces secrets in the finished text, tracebacks included."""
@@ -20,10 +18,10 @@ class RedactingFormatter(logging.Formatter):
         return text
 
 
-def configure_logging(url: URL) -> None:
-    """Send every log, Uvicorn's included, through one handler that hides the password."""
+def configure_logging(secrets: Iterable[str]) -> None:
+    """Send every log, Uvicorn's included, through one handler that hides the secrets."""
     handler = logging.StreamHandler()
-    handler.setFormatter(RedactingFormatter([url.password or ""]))
+    handler.setFormatter(RedactingFormatter(secrets))
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(logging.INFO)

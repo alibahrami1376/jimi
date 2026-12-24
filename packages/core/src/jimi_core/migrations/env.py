@@ -50,5 +50,5 @@ async def run(url: URL) -> None:
 if context.is_offline_mode():
     raise SystemExit("Offline migrations are not supported.")
 
-configure_logging(database_url)
+configure_logging([database_url.password or ""])
 asyncio.run(run(database_url))

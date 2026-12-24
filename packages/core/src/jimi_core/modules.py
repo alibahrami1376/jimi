@@ -10,7 +10,15 @@ from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI
-from jimi_sdk import Module, ModuleDatabase, ModuleManifest
+from jimi_sdk import (
+    ModelGateway,
+    Module,
+    ModuleDatabase,
+    ModuleManifest,
+    RunReader,
+    SettingsStore,
+)
+from jimi_sdk.manifest import Permission
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -20,6 +28,9 @@ from starlette.websockets import WebSocketClose
 
 from jimi_core import tables
 from jimi_core.database import SchemaDatabase, core_transaction
+from jimi_core.gateway import ModelService, ModuleModels
+from jimi_core.module_settings import ModuleSettings
+from jimi_core.runs import ModuleRuns
 
 ENTRY_POINT_GROUP = "jimi.modules"
 
@@ -49,12 +60,34 @@ class InstalledModule:
 class _Context:
     """Implements ``jimi_sdk.ModuleContext`` by collecting what a module declares."""
 
-    def __init__(self, manifest: ModuleManifest, engine: AsyncEngine) -> None:
+    def __init__(self, manifest: ModuleManifest, engine: AsyncEngine, models: ModelService) -> None:
         self._id = manifest.id
+        self._permissions = manifest.permissions
+        self._engine = engine
+        self._models = models
         self.database: ModuleDatabase = SchemaDatabase(engine, manifest.id)
         # A separate app keeps one module's routes and handlers away from the others.
         self.app = FastAPI(title=manifest.name, version=manifest.version)
         self.migrations: Path | None = None
+
+    def _require(self, permission: Permission) -> None:
+        if permission not in self._permissions:
+            raise PermissionError(f"the manifest of {self._id!r} does not ask for {permission!r}")
+
+    @property
+    def models(self) -> ModelGateway:
+        self._require("models:use")
+        return ModuleModels(self._models, self._id)
+
+    @property
+    def runs(self) -> RunReader:
+        self._require("runs:read")
+        return ModuleRuns(self._engine, self._id)
+
+    @property
+    def settings(self) -> SettingsStore:
+        self._require("settings:use")
+        return ModuleSettings(self._engine, self._id)
 
     def add_router(self, router: APIRouter) -> None:
         self.app.include_router(router)
@@ -69,7 +102,7 @@ class _Context:
         self.migrations = location
 
 
-def _load(entry_point: EntryPoint, engine: AsyncEngine) -> InstalledModule:
+def _load(entry_point: EntryPoint, engine: AsyncEngine, models: ModelService) -> InstalledModule:
     id = entry_point.name
     try:
         module = entry_point.load()
@@ -89,7 +122,7 @@ def _load(entry_point: EntryPoint, engine: AsyncEngine) -> InstalledModule:
         return InstalledModule(id, manifest.name, manifest.version, ModuleError.INCOMPATIBLE_SDK)
 
     try:
-        context = _Context(manifest, engine)
+        context = _Context(manifest, engine, models)
         module.register(context)
     except Exception, SystemExit:
         logger.exception("Module %s could not be registered", id)
@@ -100,7 +133,7 @@ def _load(entry_point: EntryPoint, engine: AsyncEngine) -> InstalledModule:
 
 
 def load_modules(
-    engine: AsyncEngine, found: Iterable[EntryPoint] | None = None
+    engine: AsyncEngine, models: ModelService, found: Iterable[EntryPoint] | None = None
 ) -> list[InstalledModule]:
     """Load every installed module, sorted by id. A broken one is marked, never raised."""
     by_id: defaultdict[str, list[EntryPoint]] = defaultdict(list)
@@ -110,7 +143,7 @@ def load_modules(
     modules: list[InstalledModule] = []
     for id, candidates in sorted(by_id.items()):
         if len(candidates) == 1:
-            modules.append(_load(candidates[0], engine))
+            modules.append(_load(candidates[0], engine, models))
         else:
             # Picking one would depend on install order, so none of them runs.
             logger.error("Module id %s is used by %d packages", id, len(candidates))

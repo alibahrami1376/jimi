@@ -1,0 +1,295 @@
+import asyncio
+import logging
+import socket
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
+from contextlib import aclosing
+from typing import cast
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from database_guard import make_settings
+from fake_provider import SECRET_TEXT, Provider, fake_provider
+from jimi_core import gateway
+from jimi_core.connections import ADDRESSES, Connection, ConnectionType
+from jimi_core.database import create_engine
+from jimi_core.gateway import ModelService, ModuleModels
+from jimi_core.runs import ModuleRuns
+from jimi_sdk import (
+    CancellationToken,
+    ModelCancelled,
+    ModelCompleted,
+    ModelDelta,
+    ModelErrorCode,
+    ModelEvent,
+    ModelFailed,
+    ModelMessage,
+    ModelRequest,
+    Run,
+    RunStatus,
+)
+from langchain_core.tracers import langchain as langchain_tracer
+from pydantic import SecretStr, ValidationError
+from sqlalchemy import URL
+
+KEYS = {
+    ConnectionType.OPENAI: "sk-openai-secret",
+    ConnectionType.OPENAI_COMPATIBLE: "sk-compatible-secret",
+    ConnectionType.ANTHROPIC: "sk-anthropic-secret",
+    ConnectionType.GOOGLE: "sk-google-secret",
+}
+REAL_TYPES = list(KEYS)
+
+
+@pytest.fixture
+def provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[Provider]:
+    with fake_provider() as running:
+        monkeypatch.setitem(ADDRESSES, ConnectionType.OPENAI, f"{running.address}/v1")
+        monkeypatch.setitem(ADDRESSES, ConnectionType.ANTHROPIC, running.address)
+        monkeypatch.setitem(ADDRESSES, ConnectionType.GOOGLE, running.address)
+        yield running
+
+
+@pytest_asyncio.fixture
+async def service(migrated_url: URL) -> AsyncIterator[ModelService]:
+    engine = create_engine(migrated_url)
+    keys = {f"{type.value}_api_key": SecretStr(key) for type, key in KEYS.items()}
+    yield ModelService(engine, make_settings(migrated_url, jimi_test_model=True, **keys))
+    await engine.dispose()
+
+
+def connect(type: ConnectionType, model: str, provider: Provider) -> Connection:
+    custom = type is ConnectionType.OPENAI_COMPATIBLE
+    return Connection(type=type, model=model, address=f"{provider.address}/v1" if custom else None)
+
+
+def ask(text: str = "private words") -> ModelRequest:
+    return ModelRequest(
+        messages=(
+            ModelMessage(role="system", content="Be brief."),
+            ModelMessage(role="user", content=text),
+        )
+    )
+
+
+async def collect(
+    service: ModelService, connection: Connection | None, token: CancellationToken | None = None
+) -> tuple[list[ModelEvent], Run | None]:
+    request = ask()
+    events = [
+        event
+        async for event in service.stream("demo", connection, request, token or CancellationToken())
+    ]
+    runs = ModuleRuns(service._engine, "demo")  # pyright: ignore[reportPrivateUsage]
+    return events, await runs.get(request.run_id)
+
+
+@pytest.mark.parametrize("type", REAL_TYPES)
+async def test_each_provider_streams_with_its_own_key(
+    service: ModelService, provider: Provider, type: ConnectionType
+) -> None:
+    connection = connect(type, "good", provider)
+    events, run = await collect(service, connection)
+
+    assert "".join(event.text for event in events if isinstance(event, ModelDelta)) == "Hello"
+    assert events[-1] == ModelCompleted(finish_reason="stop", input_tokens=7, output_tokens=2)
+    assert [event.type for event in events].count("completed") == 1
+
+    [(path, headers, body)] = provider.requests
+    sent = f"{path} {headers} {body}"
+    assert KEYS[type] in str(headers)
+    assert KEYS[type] not in path
+    assert not [key for other, key in KEYS.items() if other is not type and key in sent]
+    assert "private words" in str(body)
+
+    assert run
+    assert run.status is RunStatus.COMPLETED
+    assert (run.connection, run.model, run.address) == (type, "good", connection.address)
+    assert (run.input_tokens, run.output_tokens, run.finish_reason) == (7, 2, "stop")
+    assert run.duration_ms is not None
+    assert run.first_chunk_ms is not None
+    assert "private words" not in run.model_dump_json()
+
+
+@pytest.mark.parametrize("type", REAL_TYPES)
+@pytest.mark.parametrize(
+    ("model", "code"),
+    [
+        ("bad-key", ModelErrorCode.WRONG_KEY),
+        ("no-such-model", ModelErrorCode.UNKNOWN_MODEL),
+        ("too-many", ModelErrorCode.RATE_LIMITED),
+        ("no-credit", ModelErrorCode.NO_CREDIT),
+        ("too-long", ModelErrorCode.TOO_LONG),
+        ("odd-request", ModelErrorCode.REJECTED),
+        ("broken", ModelErrorCode.PROVIDER_ERROR),
+        ("drops", ModelErrorCode.NETWORK),
+    ],
+)
+async def test_provider_errors_are_clear_and_safe(
+    service: ModelService,
+    provider: Provider,
+    caplog: pytest.LogCaptureFixture,
+    type: ConnectionType,
+    model: str,
+    code: ModelErrorCode,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="jimi_core")
+    events, run = await collect(service, connect(type, model, provider))
+    last = events[-1]
+    assert isinstance(last, ModelFailed)
+    assert last.code is code
+    assert len(provider.requests) == 1  # no hidden retries
+    assert run
+    assert (run.status, run.error) == (RunStatus.FAILED, code)
+    for text in (last.message, caplog.text, run.model_dump_json()):
+        assert KEYS[type] not in text
+        assert SECRET_TEXT not in text
+        assert "private words" not in text
+
+
+async def test_unreachable_address(service: ModelService) -> None:
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        address = f"http://127.0.0.1:{unused.getsockname()[1]}/v1"
+        connection = Connection(type=ConnectionType.OPENAI_COMPATIBLE, model="any", address=address)
+        events, run = await collect(service, connection)
+    assert [event.type for event in events] == ["failed"]
+    assert run
+    assert run.error == ModelErrorCode.NETWORK
+
+
+async def test_silence_times_out(
+    service: ModelService, provider: Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gateway, "SILENCE_SECONDS", 0.3)
+    events, run = await collect(service, connect(ConnectionType.OPENAI, "silent", provider))
+    assert isinstance(events[-1], ModelFailed)
+    assert events[-1].code is ModelErrorCode.TIMEOUT
+    assert run
+    assert run.status is RunStatus.FAILED
+    assert await asyncio.to_thread(provider.hung_up.wait, 3)
+
+
+@pytest.mark.parametrize("type", REAL_TYPES)
+async def test_stop_closes_the_connection(
+    service: ModelService, provider: Provider, type: ConnectionType
+) -> None:
+    token = CancellationToken()
+    asyncio.get_running_loop().call_later(0.5, token.cancel)
+    events, run = await collect(service, connect(type, "endless", provider), token)
+    assert events[-1] == ModelCancelled()
+    assert run
+    assert run.status is RunStatus.CANCELLED
+    assert await asyncio.to_thread(provider.hung_up.wait, 3)
+
+
+async def test_leaving_the_stream_ends_the_run(service: ModelService) -> None:
+    connection = Connection(type=ConnectionType.TEST, model="slow")
+    await service.set_connection(connection)
+    request = ask()
+    stream = ModuleModels(service, "demo").stream(request, cancellation=CancellationToken())
+    async with aclosing(cast("AsyncGenerator[ModelEvent]", stream)) as events:
+        async for _ in events:
+            break
+    run = await ModuleRuns(service._engine, "demo").get(request.run_id)  # pyright: ignore[reportPrivateUsage]
+    assert run
+    assert run.status is RunStatus.CANCELLED
+
+
+async def test_test_model_reports_no_tokens(service: ModelService) -> None:
+    events, run = await collect(service, Connection(type=ConnectionType.TEST, model="normal"))
+    assert events[-1] == ModelCompleted(finish_reason="stop")
+    text = "".join(event.text for event in events if isinstance(event, ModelDelta))
+    assert text.endswith("private words")
+    assert run
+    assert run.input_tokens is None
+
+    events, _ = await collect(service, Connection(type=ConnectionType.TEST, model="error"))
+    assert isinstance(events[-1], ModelFailed)
+    assert events[-1].code is ModelErrorCode.NETWORK
+    assert len(events) > 1
+
+
+async def test_open_runs_become_interrupted_at_the_next_start(service: ModelService) -> None:
+    engine = service._engine  # pyright: ignore[reportPrivateUsage]
+    connection = Connection(type=ConnectionType.TEST, model="x")
+    run_id = uuid4()
+    await service.runs.start(run_id, "demo", connection)
+    await service.runs.recover()  # the same process does not touch its own runs
+
+    runs = ModuleRuns(engine, "demo")
+    run = await runs.get(run_id)
+    assert run
+    assert run.status is RunStatus.RUNNING
+
+    restarted = ModelService(engine, service._settings)  # pyright: ignore[reportPrivateUsage]
+    await restarted.runs.recover()
+    run = await runs.get(run_id)
+    assert run
+    assert run.status is RunStatus.INTERRUPTED
+    assert await ModuleRuns(engine, "other").get(run_id) is None
+    assert await ModuleRuns(engine, "other").list_recent() == []
+
+
+async def test_nothing_is_sent_without_a_connection_or_key(
+    migrated_url: URL, provider: Provider
+) -> None:
+    engine = create_engine(migrated_url)
+    service = ModelService(engine, make_settings(migrated_url))
+    try:
+        for connection, code in [
+            (None, ModelErrorCode.NOT_CONFIGURED),
+            (connect(ConnectionType.OPENAI, "good", provider), ModelErrorCode.MISSING_KEY),
+            (Connection(type=ConnectionType.TEST, model="x"), ModelErrorCode.NOT_CONFIGURED),
+        ]:
+            events, run = await collect(service, connection)
+            assert [cast("ModelFailed", event).code for event in events] == [code]
+            assert run is None
+
+        # A local server works without any key, and another key is not borrowed for it.
+        compatible = connect(ConnectionType.OPENAI_COMPATIBLE, "good", provider)
+        events, _ = await collect(service, compatible)
+        assert events[-1].type == "completed"
+    finally:
+        await engine.dispose()
+    assert len(provider.requests) == 1
+
+
+async def test_foreign_environment_is_ignored(
+    service: ModelService, provider: Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    traced: list[object] = []
+
+    class Tracer:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            traced.append(args)
+
+    monkeypatch.setattr(langchain_tracer, "LangChainTracer", Tracer)
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "true")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "unused")
+    for name in ("OPENAI_BASE_URL", "OPENAI_API_BASE", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_URL"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1/elsewhere")
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:1/elsewhere")
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+    for type in REAL_TYPES:
+        events, _ = await collect(service, connect(type, "good", provider))
+        assert events[-1].type == "completed", type
+    assert traced == []
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"type": "openai", "model": "m", "address": "http://evil.example"},
+        {"type": "openai", "model": "  "},
+        {"type": "openai_compatible", "model": "m"},
+        {"type": "openai_compatible", "model": "m", "address": "ftp://host"},
+        {"type": "openai_compatible", "model": "m", "address": "http://user:pass@host"},
+        {"type": "openai_compatible", "model": "m", "address": "http://host/?key=1"},
+        {"type": "openai_compatible", "model": "m", "address": "http://[broken"},
+    ],
+)
+def test_bad_connections_are_refused(values: dict[str, str]) -> None:
+    with pytest.raises(ValidationError):
+        Connection.model_validate(values)

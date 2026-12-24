@@ -14,11 +14,13 @@ from jimi_sdk import (
     ModelCancelled,
     ModelCompleted,
     ModelDelta,
+    ModelErrorCode,
     ModelEvent,
     ModelFailed,
     ModelGateway,
     ModelMessage,
     ModelRequest,
+    ModelState,
     Module,
     ModuleContext,
     ModuleDatabase,
@@ -31,10 +33,13 @@ from jimi_sdk import (
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-REQUEST = ModelRequest(model="fake", messages=(ModelMessage(role="user", content="hi"),))
+REQUEST = ModelRequest(messages=(ModelMessage(role="user", content="hi"),))
 
 
 class FakeGateway:
+    async def state(self) -> ModelState:
+        return ModelState(model="fake", is_test=True)
+
     async def stream(
         self, request: ModelRequest, *, cancellation: CancellationToken
     ) -> AsyncIterator[ModelEvent]:
@@ -44,6 +49,31 @@ class FakeGateway:
                 return
             yield ModelDelta(text=text)
         yield ModelCompleted()
+
+
+class Runs:
+    def __init__(self, *runs: Run) -> None:
+        self.runs = list(runs)
+
+    async def get(self, run_id: UUID) -> Run | None:
+        return next((run for run in self.runs if run.id == run_id), None)
+
+    async def list_recent(self, *, limit: int = 50) -> list[Run]:
+        return self.runs[:limit]
+
+
+class Settings:
+    def __init__(self) -> None:
+        self.values: dict[str, JsonValue] = {}
+
+    async def get(self, key: str) -> JsonValue:
+        return self.values.get(key)
+
+    async def set(self, key: str, value: JsonValue) -> None:
+        self.values[key] = value
+
+    async def delete(self, key: str) -> None:
+        self.values.pop(key, None)
 
 
 async def test_stream_completes() -> None:
@@ -76,8 +106,8 @@ async def test_token_wakes_waiters() -> None:
     "event",
     [
         ModelDelta(text="x"),
-        ModelCompleted(),
-        ModelFailed(code="timeout", message="Too slow"),
+        ModelCompleted(finish_reason="length", input_tokens=3),
+        ModelFailed(code=ModelErrorCode.TIMEOUT, message="Too slow"),
         ModelCancelled(),
     ],
 )
@@ -88,7 +118,7 @@ def test_events_round_trip(event: ModelEvent) -> None:
 
 def test_request_needs_a_message() -> None:
     with pytest.raises(ValidationError):
-        ModelRequest(model="fake", messages=())
+        ModelRequest(messages=())
 
 
 def test_module_registers() -> None:
@@ -99,6 +129,9 @@ def test_module_registers() -> None:
     class Context:
         def __init__(self) -> None:
             self.database: ModuleDatabase = Database()
+            self.models: ModelGateway = FakeGateway()
+            self.runs: RunReader = Runs()
+            self.settings: SettingsStore = Settings()
             self.routers: list[APIRouter] = []
             self.schemas: list[str] = []
 
@@ -124,29 +157,15 @@ def test_module_registers() -> None:
 
 
 async def test_reader_and_settings() -> None:
-    run = Run(id=uuid4(), status=RunStatus.RUNNING, created_at=datetime.now(UTC))
+    run = Run(
+        id=uuid4(),
+        connection="test",
+        model="fake",
+        status=RunStatus.RUNNING,
+        started_at=datetime.now(UTC),
+    )
 
-    class Runs:
-        async def get(self, run_id: UUID) -> Run | None:
-            return run if run_id == run.id else None
-
-        async def list_recent(self, *, limit: int = 50) -> list[Run]:
-            return [run][:limit]
-
-    class Settings:
-        def __init__(self) -> None:
-            self.values: dict[str, JsonValue] = {}
-
-        async def get(self, key: str) -> JsonValue:
-            return self.values.get(key)
-
-        async def set(self, key: str, value: JsonValue) -> None:
-            self.values[key] = value
-
-        async def delete(self, key: str) -> None:
-            self.values.pop(key, None)
-
-    runs: RunReader = Runs()
+    runs: RunReader = Runs(run)
     assert await runs.get(run.id) == run
     assert await runs.get(uuid4()) is None
     assert await runs.list_recent() == [run]
