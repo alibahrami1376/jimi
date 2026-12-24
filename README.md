@@ -2,7 +2,7 @@
 
 A modular AI workspace for building, learning, and running agents.
 
-Version 0.1.0 is in progress. So far there is an app shell with tabs, themes and switchable modules, and a command that creates a module.
+Version 0.1.0 is in progress. So far there is an app shell with tabs, themes and switchable modules, a chat with the model you connect, and a command that creates a module.
 
 ## Quick start (Windows, PowerShell)
 
@@ -39,6 +39,28 @@ Open <http://127.0.0.1:5173>. The API is on <http://127.0.0.1:8000>, with its he
 
 Run every command from the repository root.
 
+## Connect a model
+
+Jimi uses one model at a time: OpenAI, Anthropic, Google Gemini, or any address that speaks OpenAI's language, such as [Ollama](https://ollama.com) on your own computer.
+
+1. Put the key in `.env`, then restart Jimi. Keys are read only from there or from the environment. They are never stored in the database, logged, or sent to the web page.
+
+   | Connection type | Line in `.env` |
+   | --- | --- |
+   | OpenAI | `OPENAI_API_KEY` |
+   | Anthropic | `ANTHROPIC_API_KEY` |
+   | Google Gemini | `GOOGLE_API_KEY` |
+   | OpenAI-compatible | `OPENAI_COMPATIBLE_API_KEY`, only if the server asks for one |
+
+2. On the Settings page, choose the type, write the model's name, and press Save. **Test connection** sends one short request, which a paid account is charged for.
+3. Open Chat.
+
+To try Jimi without a key, set `JIMI_TEST_MODEL=true` in `.env`, restart, and choose the test model. Its name picks what happens: `normal`, `slow` or `error`.
+
+**What is sent.** Each chat message sends that whole conversation to the provider: your messages and the model's earlier replies, nothing else. Longer conversations therefore cost more. Closing the page or pressing Stop ends the request. LangSmith tracing is off, whatever other `LANGSMITH_*` variables say, unless you set `JIMI_LANGSMITH_TRACING=true`; it then also receives every conversation.
+
+**What is kept.** Conversations are in the `chat` schema of your database. For every model call, `core.runs` records the model, times, tokens and result, but no text.
+
 ## Create a module
 
 Stop Jimi, then:
@@ -51,6 +73,8 @@ corepack pnpm dev
 ```
 
 The first value is the module's id: 2 to 40 lowercase letters, digits or `_`, starting with a letter. The second is the name people see. The module now has a page in the sidebar, an API under `/api/modules/notes`, its own `notes` database schema, and tests, all in `modules/notes`. Switch it on or off on the Modules page.
+
+A module that talks to the model, reads its runs or keeps settings asks for `models:use`, `runs:read` or `settings:use` in its manifest. `modules/chat` is an example.
 
 To remove a module, stop Jimi, delete its folder, and run `corepack pnpm install` and `uv sync`. Its data stays in its database schema until you drop that yourself.
 
