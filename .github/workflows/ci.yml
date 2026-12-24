@@ -33,7 +33,7 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright
-      - run: uv run lint-imports
+      - run: uv run python scripts/check_boundaries.py
       - run: uv run pytest
       - name: SDK installs and passes its tests alone
         run: >-
@@ -50,7 +50,48 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @jimi/web lint
-      - run: pnpm --filter @jimi/web typecheck
-      - run: pnpm --filter @jimi/web test
-      - run: pnpm --filter @jimi/web build
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  # Creates a throwaway module, so that templates/module cannot stop working unnoticed.
+  template:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: jimi
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: jimi_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jimi -d jimi_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://jimi:ci-only@127.0.0.1:5432/jimi_test
+      TEST_DATABASE_URL: postgresql+asyncpg://jimi:ci-only@127.0.0.1:5432/jimi_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: uv run python scripts/new_module.py sample "نمونه Sample"
+      - run: pnpm install --no-frozen-lockfile
+      - run: uv run jimi migrate
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pyright
+      - run: uv run python scripts/check_boundaries.py
+      - run: uv run pytest modules
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
