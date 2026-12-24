@@ -3,11 +3,25 @@ from typing import Annotated
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
-from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints, field_validator
 
 SDK_VERSION = installed_version("jimi-sdk")
 
-ModuleId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
+# A module's id is also the name of its database schema.
+RESERVED_IDS = frozenset({"core", "public", "information_schema"})
+
+
+def _check_not_reserved(value: str) -> str:
+    if value in RESERVED_IDS or value.startswith("pg_"):
+        raise ValueError("is reserved by Jimi or PostgreSQL")
+    return value
+
+
+ModuleId = Annotated[
+    str,
+    StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,39}$"),
+    AfterValidator(_check_not_reserved),
+]
 ModuleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Permission = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$")]
 

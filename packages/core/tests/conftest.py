@@ -1,18 +1,37 @@
+import asyncio
+
 import pytest
-from database_guard import require_test_database
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from database_guard import read_test_database_url
+from jimi_core.database import create_engine
+from jimi_core.migrate import upgrade
 from sqlalchemy import URL
+from sqlalchemy.schema import DropSchema
 
 
-class _TestEnvironment(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
-
-    test_database_url: str = ""
+async def drop_schemas(url: URL, *schemas: str) -> None:
+    engine = create_engine(url)
+    try:
+        async with engine.begin() as connection:
+            for schema in schemas:
+                await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture(scope="session")
 def database_url() -> URL:
-    raw_url = _TestEnvironment().test_database_url
-    if not raw_url:
-        pytest.fail("Set TEST_DATABASE_URL in .env. DATABASE_URL is never used by tests.")
-    return require_test_database(raw_url)
+    return read_test_database_url()
+
+
+@pytest.fixture
+def empty_url(database_url: URL) -> URL:
+    """The test database without the schemas these tests create."""
+    asyncio.run(drop_schemas(database_url, "core", "good", "greedy"))
+    return database_url
+
+
+@pytest.fixture
+def migrated_url(empty_url: URL) -> URL:
+    """The test database with fresh, empty core tables."""
+    upgrade(empty_url)
+    return empty_url

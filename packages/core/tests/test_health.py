@@ -11,7 +11,7 @@ from sqlalchemy import URL
 
 def client_for(url: URL) -> TestClient:
     secret = SecretStr(url.render_as_string(hide_password=False))
-    return TestClient(create_app(Settings(database_url=secret)))
+    return TestClient(create_app(Settings(database_url=secret), ()), base_url="http://127.0.0.1")
 
 
 def test_healthy(database_url: URL) -> None:

@@ -7,11 +7,18 @@ dependencies = [
     "alembic>=1.20",
     "asyncpg>=0.32",
     "fastapi>=0.168",
+    "jimi-sdk",
     "pydantic>=2.14",
     "pydantic-settings>=2.16",
     "sqlalchemy[asyncio]>=2.1",
     "uvicorn>=0.58",
 ]
+
+[project.scripts]
+jimi = "jimi_core.cli:main"
+
+[tool.uv.sources]
+jimi-sdk = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.13,<0.15"]

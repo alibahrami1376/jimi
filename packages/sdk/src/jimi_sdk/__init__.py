@@ -12,7 +12,7 @@ from jimi_sdk.models import (
     ModelMessage,
     ModelRequest,
 )
-from jimi_sdk.module import Module, ModuleContext
+from jimi_sdk.module import Module, ModuleContext, ModuleDatabase
 from jimi_sdk.runs import Run, RunReader, RunStatus
 from jimi_sdk.settings import SettingsStore
 
@@ -29,6 +29,7 @@ __all__ = [
     "ModelRequest",
     "Module",
     "ModuleContext",
+    "ModuleDatabase",
     "ModuleManifest",
     "Run",
     "RunReader",

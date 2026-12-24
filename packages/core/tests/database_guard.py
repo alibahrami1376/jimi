@@ -1,4 +1,12 @@
+import pytest
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL, make_url
+
+
+class _TestEnvironment(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
+
+    test_database_url: str = ""
 
 
 def require_test_database(raw_url: str) -> URL:
@@ -7,3 +15,10 @@ def require_test_database(raw_url: str) -> URL:
     if not (url.database or "").endswith("_test"):
         raise RuntimeError(f"Tests need a database named *_test, not {url.database!r}.")
     return url
+
+
+def read_test_database_url() -> URL:
+    raw_url = _TestEnvironment().test_database_url
+    if not raw_url:
+        pytest.fail("Set TEST_DATABASE_URL in .env. DATABASE_URL is never used by tests.")
+    return require_test_database(raw_url)

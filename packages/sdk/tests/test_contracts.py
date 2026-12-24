@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -20,6 +21,7 @@ from jimi_sdk import (
     ModelRequest,
     Module,
     ModuleContext,
+    ModuleDatabase,
     ModuleManifest,
     Run,
     RunReader,
@@ -27,6 +29,7 @@ from jimi_sdk import (
     SettingsStore,
 )
 from pydantic import JsonValue, TypeAdapter, ValidationError
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 REQUEST = ModelRequest(model="fake", messages=(ModelMessage(role="user", content="hi"),))
 
@@ -89,8 +92,13 @@ def test_request_needs_a_message() -> None:
 
 
 def test_module_registers() -> None:
+    class Database:
+        def transaction(self) -> AbstractAsyncContextManager[AsyncConnection]:
+            raise NotImplementedError
+
     class Context:
         def __init__(self) -> None:
+            self.database: ModuleDatabase = Database()
             self.routers: list[APIRouter] = []
             self.schemas: list[str] = []
 

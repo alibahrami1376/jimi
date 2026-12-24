@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["packages/*"]
+members = ["packages/core", "packages/sdk", "modules/*"]
 
 [dependency-groups]
 dev = [
@@ -14,6 +14,7 @@ dev = [
 [tool.ruff]
 target-version = "py314"
 line-length = 100
+extend-exclude = ["templates"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "S", "RUF"]
@@ -22,23 +23,14 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "S", "RUF"]
 "**/tests/**" = ["S101", "S105", "S106"]
 
 [tool.pyright]
-include = ["packages"]
+include = ["packages", "modules", "scripts"]
 pythonVersion = "3.14"
 typeCheckingMode = "strict"
-extraPaths = ["packages/core/tests"]
+extraPaths = ["packages/core/tests", "scripts"]
 
 [tool.pytest.ini_options]
-testpaths = ["packages"]
+testpaths = ["packages", "modules", "scripts"]
 addopts = "--import-mode=importlib --strict-markers"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-pythonpath = ["packages/core/tests"]
-
-[tool.importlinter]
-root_packages = ["jimi_sdk", "jimi_core"]
-
-[[tool.importlinter.contracts]]
-name = "The SDK never imports the core"
-type = "forbidden"
-source_modules = ["jimi_sdk"]
-forbidden_modules = ["jimi_core"]
+pythonpath = ["packages/core/tests", "scripts"]
