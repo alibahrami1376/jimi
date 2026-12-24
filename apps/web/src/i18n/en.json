@@ -1,5 +1,11 @@
 {
-  "app": { "title": "Jimi" },
+  "app": { "title": "Jimi", "pageTitle": "{{page}} – Jimi" },
+  "nav": { "label": "Pages" },
+  "tabs": {
+    "label": "Open tabs",
+    "hint": "Delete closes the tab. Control, Shift and an arrow key move it."
+  },
+  "home": { "title": "Home" },
   "status": {
     "heading": "System status",
     "api": "API",
@@ -17,5 +23,37 @@
       "databaseDown": "The API is running, but it cannot reach the database. Check that PostgreSQL is running and that DATABASE_URL is correct.",
       "apiDown": "The API is not responding. Check that the server is running."
     }
+  },
+  "modules": {
+    "title": "Modules",
+    "loading": "Loading modules…",
+    "loadFailed": "The list of modules could not be loaded. Check the system status on the Home page, and that you have run “uv run jimi migrate”.",
+    "retry": "Try again",
+    "switchFailed": "{{name}} could not be switched. Nothing was changed.",
+    "switch": "Use {{name}}",
+    "version": "Version {{version}}",
+    "empty": "No modules yet",
+    "emptyHint": "The README explains how to create one with a single command.",
+    "state": { "enabled": "On", "disabled": "Off", "failed": "Failed" },
+    "error": {
+      "import_failed": "Its code could not be loaded. The API log has the details.",
+      "invalid": "It does not provide a valid manifest. The API log has the details.",
+      "incompatible_sdk": "It was made for another version of the Jimi SDK.",
+      "duplicate_id": "Several installed modules use this id. Remove all but one, then restart Jimi.",
+      "register_failed": "It failed while starting. The API log has the details."
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "theme": "Theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "Same as the system",
+    "saveFailed": "The theme is on in this browser, but it could not be saved on the server."
+  },
+  "crash": {
+    "page": "This page stopped working. Your other tabs are fine.",
+    "card": "{{name}} could not show its card.",
+    "retry": "Try again"
   }
 }

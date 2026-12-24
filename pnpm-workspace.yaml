@@ -1,5 +1,8 @@
 packages:
   - apps/*
+  - packages/ui
+  - packages/web-sdk
+  - modules/*/web
 
 # Refuse, rather than silently allow, packages published too recently.
 minimumReleaseAgeStrict: true

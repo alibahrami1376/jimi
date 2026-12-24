@@ -4,6 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Jimi</title>
+    <script>
+      // Runs before the first paint, so the page never flashes in the wrong theme.
+      // src/theme.tsx keeps this value up to date.
+      (() => {
+        let theme = null;
+        try {
+          theme = localStorage.getItem("jimi.theme");
+        } catch {
+          // Storage is blocked: follow the system.
+        }
+        const dark =
+          theme === "dark" ||
+          (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,0 +1,19 @@
+{
+  "name": "@jimi/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles.css"
+  },
+  "dependencies": {
+    "@fontsource-variable/vazirmatn": "^5.3.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.96.0",
+    "radix-ui": "^1.9.1",
+    "tailwind-merge": "^3.7.3"
+  },
+  "peerDependencies": { "react": "^19.3.1", "react-dom": "^19.3.1" }
+}
