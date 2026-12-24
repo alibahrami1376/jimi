@@ -1,0 +1,12 @@
+{
+  "name": "@jimi-modules/MODULE_ID",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jimi/ui": "workspace:*",
+    "@jimi/web-sdk": "workspace:*",
+    "lucide-react": "^1.96.0"
+  },
+  "peerDependencies": { "react": "^19.3.1" }
+}

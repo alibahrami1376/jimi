@@ -1,0 +1,19 @@
+[project]
+name = "jimi-module-MODULE_ID"
+version = "0.1.0"
+description = "MODULE_NAME"
+requires-python = ">=3.14"
+dependencies = ["fastapi", "jimi-sdk", "sqlalchemy"]
+
+[project.entry-points."jimi.modules"]
+MODULE_ID = "jimi_module_MODULE_ID:module"
+
+[tool.uv.sources]
+jimi-sdk = { workspace = true }
+
+[tool.uv.build-backend]
+module-name = "jimi_module_MODULE_ID"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.15"]
+build-backend = "uv_build"

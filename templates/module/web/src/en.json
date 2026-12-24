@@ -1,0 +1,7 @@
+{
+  "title": "MODULE_NAME",
+  "loading": "Loading…",
+  "count": "Clicks so far: {{count}}",
+  "add": "Add a click",
+  "failed": "The server did not answer. Try again."
+}
