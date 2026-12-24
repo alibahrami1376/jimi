@@ -1,0 +1,5 @@
+packages:
+  - apps/*
+
+# Refuse, rather than silently allow, packages published too recently.
+minimumReleaseAgeStrict: true

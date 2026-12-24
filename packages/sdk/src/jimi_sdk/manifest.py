@@ -1,0 +1,48 @@
+from importlib.metadata import version as installed_version
+from typing import Annotated
+
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import InvalidVersion, Version
+from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+
+SDK_VERSION = installed_version("jimi-sdk")
+
+ModuleId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
+ModuleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Permission = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$")]
+
+
+class ModuleManifest(BaseModel):
+    """Who a module is, which SDK it works with, and what it asks to do."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: ModuleId
+    name: ModuleName
+    version: str
+    sdk_version: str
+    """Range of supported SDK versions, for example ``>=0.1,<0.2``."""
+    permissions: frozenset[Permission] = frozenset()
+    """Requested permissions, each written as ``area:action``."""
+
+    @field_validator("version")
+    @classmethod
+    def _check_version(cls, value: str) -> str:
+        try:
+            return str(Version(value))
+        except InvalidVersion as error:
+            raise ValueError("must be a valid version, for example 1.2.0") from error
+
+    @field_validator("sdk_version")
+    @classmethod
+    def _check_sdk_range(cls, value: str) -> str:
+        try:
+            specifiers = SpecifierSet(value)
+        except InvalidSpecifier as error:
+            raise ValueError("must be a version range, for example >=0.1,<0.2") from error
+        if not specifiers:
+            raise ValueError("must not be empty")
+        return str(specifiers)
+
+    def supports_sdk(self, version: str = SDK_VERSION) -> bool:
+        return SpecifierSet(self.sdk_version).contains(version, prereleases=True)

@@ -1,0 +1,44 @@
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[dependency-groups]
+dev = [
+    "httpx2",
+    "import-linter>=2.18",
+    "pyright>=1.1.414",
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "ruff>=0.17",
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106"]
+
+[tool.pyright]
+include = ["packages"]
+pythonVersion = "3.14"
+typeCheckingMode = "strict"
+extraPaths = ["packages/core/tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["packages"]
+addopts = "--import-mode=importlib --strict-markers"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["packages/core/tests"]
+
+[tool.importlinter]
+root_packages = ["jimi_sdk", "jimi_core"]
+
+[[tool.importlinter.contracts]]
+name = "The SDK never imports the core"
+type = "forbidden"
+source_modules = ["jimi_sdk"]
+forbidden_modules = ["jimi_core"]

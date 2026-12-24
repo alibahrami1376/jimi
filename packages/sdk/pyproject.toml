@@ -1,0 +1,14 @@
+[project]
+name = "jimi-sdk"
+version = "0.1.0"
+description = "Typed contracts for Jimi modules."
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.168",
+    "packaging>=26",
+    "pydantic>=2.14",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.15"]
+build-backend = "uv_build"

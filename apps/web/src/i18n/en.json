@@ -1,0 +1,21 @@
+{
+  "app": { "title": "Jimi" },
+  "status": {
+    "heading": "System status",
+    "api": "API",
+    "database": "Database",
+    "retry": "Check again",
+    "value": {
+      "checking": "Checking…",
+      "up": "Running",
+      "down": "Not reachable",
+      "unknown": "Unknown"
+    },
+    "summary": {
+      "loading": "Checking the system…",
+      "healthy": "Everything is running.",
+      "databaseDown": "The API is running, but it cannot reach the database. Check that PostgreSQL is running and that DATABASE_URL is correct.",
+      "apiDown": "The API is not responding. Check that the server is running."
+    }
+  }
+}
