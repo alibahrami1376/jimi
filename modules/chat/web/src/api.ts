@@ -1,0 +1,55 @@
+import { callModule, streamModule } from "@jimi/web-sdk";
+
+export const ID = "chat";
+
+export interface Conversation {
+  id: string;
+  /** Empty until the first message or a rename. */
+  title: string;
+}
+
+export interface Message {
+  id: number;
+  role: "user" | "assistant";
+  text: string;
+  state: "complete" | "answering" | "stopped" | "failed" | "interrupted";
+  error: string | null;
+  cut_short: boolean;
+}
+
+export interface ModelState {
+  model: string | null;
+  is_test: boolean;
+  problem: "not_configured" | "missing_key" | null;
+}
+
+export type AnswerEvent =
+  | { type: "start"; message: Message; reply: Message }
+  | { type: "delta"; text: string }
+  | { type: "end"; reply: Message };
+
+export const getModel = () => callModule<ModelState>(ID, "/model");
+
+export const listConversations = () => callModule<Conversation[]>(ID, "/conversations");
+
+export const createConversation = () =>
+  callModule<Conversation>(ID, "/conversations", { method: "POST" });
+
+export const getMessages = async (id: string) =>
+  (await callModule<{ messages: Message[] }>(ID, `/conversations/${id}`)).messages;
+
+export const renameConversation = (id: string, title: string) =>
+  callModule<Conversation>(ID, `/conversations/${id}`, { method: "PATCH", json: { title } });
+
+export const deleteConversation = (id: string) =>
+  callModule<undefined>(ID, `/conversations/${id}`, { method: "DELETE" });
+
+export const sendMessage = (id: string, text: string, signal: AbortSignal) =>
+  streamModule<AnswerEvent>(ID, `/conversations/${id}/messages`, {
+    method: "POST",
+    json: { text },
+    signal,
+  });
+
+export const stopAnswer = (id: string) =>
+  callModule<undefined>(ID, `/conversations/${id}/stop`, { method: "POST" });

@@ -1,0 +1,16 @@
+{
+  "name": "@jimi-modules/chat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jimi/ui": "workspace:*",
+    "@jimi/web-sdk": "workspace:*",
+    "lucide-react": "^1.96.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1"
+  }
+}

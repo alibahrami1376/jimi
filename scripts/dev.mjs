@@ -9,7 +9,9 @@ const { result } = concurrently(
       name: "api",
       command:
         `uv run uvicorn jimi_core.app:create_app --factory --host 127.0.0.1 --port ${apiPort}` +
-        " --reload --reload-dir packages --reload-dir modules",
+        " --reload --reload-dir packages --reload-dir modules" +
+        // A reply that is still streaming must not hold up a restart or Ctrl+C.
+        " --timeout-graceful-shutdown 3",
     },
     { name: "web", command: "vite apps/web" },
   ],

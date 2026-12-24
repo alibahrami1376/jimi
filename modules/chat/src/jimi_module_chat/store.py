@@ -1,0 +1,184 @@
+"""The chat's own tables, and everything that reads or writes them."""
+
+from enum import StrEnum
+from typing import Literal
+from uuid import UUID, uuid4
+
+from jimi_sdk import ModelErrorCode, ModuleDatabase
+from pydantic import AwareDatetime, BaseModel
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    MetaData,
+    Table,
+    Text,
+    Uuid,
+    delete,
+    func,
+    insert,
+    select,
+    update,
+)
+
+TITLE_LENGTH = 60
+
+metadata = MetaData()
+
+conversations = Table(
+    "conversations",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("title", Text, nullable=False),
+    Column("updated_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+)
+
+messages = Table(
+    "messages",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("conversation_id", Uuid, ForeignKey("conversations.id"), nullable=False),
+    Column("role", Text, nullable=False),
+    Column("text", Text, nullable=False),
+    Column("state", Text, nullable=False),
+    Column("error", Text),
+    Column("cut_short", Boolean, nullable=False),
+    Column("run_id", Uuid),
+    Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+)
+
+
+class MessageState(StrEnum):
+    COMPLETE = "complete"
+    ANSWERING = "answering"
+    STOPPED = "stopped"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+    """Jimi stopped in the middle of the reply. Worked out when read, never stored."""
+
+
+class Message(BaseModel):
+    id: int
+    role: Literal["user", "assistant"]
+    text: str
+    state: MessageState
+    error: ModelErrorCode | None
+    cut_short: bool
+    """The model reached its longest answer and stopped there."""
+    run_id: UUID | None
+    created_at: AwareDatetime
+
+
+class Conversation(BaseModel):
+    id: UUID
+    title: str
+    """Empty until the first message or a rename."""
+    updated_at: AwareDatetime
+
+
+MESSAGE_COLUMNS = [messages.c[name] for name in Message.model_fields]
+CONVERSATION_COLUMNS = [conversations.c[name] for name in Conversation.model_fields]
+
+
+class Store:
+    def __init__(self, database: ModuleDatabase) -> None:
+        self._database = database
+
+    async def list_conversations(self) -> list[Conversation]:
+        query = select(*CONVERSATION_COLUMNS).order_by(
+            conversations.c.updated_at.desc(), conversations.c.id
+        )
+        async with self._database.transaction() as connection:
+            rows = (await connection.execute(query)).mappings().all()
+        return [Conversation.model_validate(dict(row)) for row in rows]
+
+    async def create_conversation(self) -> Conversation:
+        statement = (
+            insert(conversations).values(id=uuid4(), title="").returning(*CONVERSATION_COLUMNS)
+        )
+        async with self._database.transaction() as connection:
+            row = (await connection.execute(statement)).mappings().one()
+        return Conversation.model_validate(dict(row))
+
+    async def get_conversation(self, id: UUID) -> Conversation | None:
+        query = select(*CONVERSATION_COLUMNS).where(conversations.c.id == id)
+        async with self._database.transaction() as connection:
+            row = (await connection.execute(query)).mappings().first()
+        return Conversation.model_validate(dict(row)) if row else None
+
+    async def rename_conversation(self, id: UUID, title: str) -> Conversation | None:
+        statement = (
+            update(conversations)
+            .where(conversations.c.id == id)
+            .values(title=title)
+            .returning(*CONVERSATION_COLUMNS)
+        )
+        async with self._database.transaction() as connection:
+            row = (await connection.execute(statement)).mappings().first()
+        return Conversation.model_validate(dict(row)) if row else None
+
+    async def delete_conversation(self, id: UUID) -> bool:
+        statement = delete(conversations).where(conversations.c.id == id)
+        async with self._database.transaction() as connection:
+            return (await connection.execute(statement)).rowcount > 0
+
+    async def list_messages(self, conversation_id: UUID) -> list[Message]:
+        query = (
+            select(*MESSAGE_COLUMNS)
+            .where(messages.c.conversation_id == conversation_id)
+            .order_by(messages.c.id)
+        )
+        async with self._database.transaction() as connection:
+            rows = (await connection.execute(query)).mappings().all()
+        return [Message.model_validate(dict(row)) for row in rows]
+
+    async def add_exchange(
+        self, conversation_id: UUID, text: str, run_id: UUID
+    ) -> tuple[Message, Message] | None:
+        """Save the user's message and an empty reply. ``None`` if there is no conversation."""
+        title = " ".join(text.split())
+        if len(title) > TITLE_LENGTH:
+            title = title[: TITLE_LENGTH - 1] + "…"
+        async with self._database.transaction() as connection:
+            touched = await connection.execute(
+                update(conversations)
+                .where(conversations.c.id == conversation_id)
+                .values(
+                    updated_at=func.now(),
+                    title=func.coalesce(func.nullif(conversations.c.title, ""), title),
+                )
+            )
+            if touched.rowcount == 0:
+                return None
+            saved: list[Message] = []
+            for values in (
+                {"role": "user", "text": text, "state": MessageState.COMPLETE},
+                {
+                    "role": "assistant",
+                    "text": "",
+                    "state": MessageState.ANSWERING,
+                    "run_id": run_id,
+                },
+            ):
+                row = await connection.execute(
+                    insert(messages)
+                    .values(conversation_id=conversation_id, cut_short=False, **values)
+                    .returning(*MESSAGE_COLUMNS)
+                )
+                saved.append(Message.model_validate(dict(row.mappings().one())))
+        return saved[0], saved[1]
+
+    async def save_reply(self, reply: Message) -> None:
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                update(messages)
+                .where(messages.c.id == reply.id)
+                .values(
+                    text=reply.text,
+                    state=reply.state,
+                    error=reply.error,
+                    cut_short=reply.cut_short,
+                )
+            )

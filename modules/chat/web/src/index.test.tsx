@@ -1,0 +1,253 @@
+import { loadText } from "@jimi/web-sdk/testing";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+
+import module from ".";
+import type { Message, ModelState } from "./api";
+
+/** A small stand-in for the chat's API. The test decides when each part of a reply arrives. */
+class FakeApi {
+  model: ModelState = { model: "normal", is_test: true, problem: null };
+  threads = new Map<string, { title: string; messages: Message[] }>();
+  calls: string[] = [];
+  sendStatus = 200;
+  aborted = false;
+  private stream: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+  fetch = (url: string, init: RequestInit = {}): Promise<Response> => {
+    const path = url.replace("/api/modules/chat", "");
+    const method = init.method ?? "GET";
+    if (method !== "GET") this.calls.push(`${method} ${path}`);
+    return Promise.resolve(this.answer(method, path, init));
+  };
+
+  private answer(method: string, path: string, init: RequestInit): Response {
+    const [, , id = "", action] = path.split("/");
+    const thread = this.threads.get(id);
+    const body = JSON.parse((init.body as string | undefined) ?? "{}") as Record<string, string>;
+    const row = (key: string) => ({ id: key, title: this.threads.get(key)?.title });
+    if (path === "/model") return Response.json(this.model);
+    if (path === "/conversations" && method === "GET") {
+      return Response.json([...this.threads.keys()].map(row));
+    }
+    if (path === "/conversations") {
+      const created = `c${String(this.threads.size + 1)}`;
+      this.threads.set(created, { title: "", messages: [] });
+      return Response.json(row(created));
+    }
+    if (!thread) return new Response("", { status: 404 });
+    if (action === "stop") return new Response(null, { status: 204 });
+    if (action === "messages") return this.send(thread, body.text ?? "", init);
+    if (method === "DELETE") {
+      this.threads.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    if (method === "PATCH") thread.title = body.title ?? "";
+    return Response.json({ ...row(id), messages: thread.messages });
+  }
+
+  private send(
+    thread: { title: string; messages: Message[] },
+    text: string,
+    init: RequestInit,
+  ): Response {
+    if (this.sendStatus !== 200) return new Response("", { status: this.sendStatus });
+    thread.title ||= text;
+    const count = thread.messages.length;
+    const user = message({ id: count + 1, role: "user", text });
+    const reply = message({ id: count + 2, state: "answering", text: "" });
+    thread.messages.push(user, reply);
+    init.signal?.addEventListener("abort", () => {
+      this.aborted = true;
+    });
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        this.stream = controller;
+      },
+    });
+    this.push({ type: "start", message: user, reply });
+    return new Response(stream);
+  }
+
+  push(event: unknown, cutInTwo = false) {
+    const bytes = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+    const cut = cutInTwo ? Math.floor(bytes.length / 2) : bytes.length;
+    this.stream?.enqueue(bytes.slice(0, cut));
+    if (cutInTwo) this.stream?.enqueue(bytes.slice(cut));
+  }
+
+  close() {
+    this.stream?.close();
+  }
+}
+
+const message = (values: Partial<Message>): Message => ({
+  id: 1,
+  role: "assistant",
+  text: "",
+  state: "complete",
+  error: null,
+  cut_short: false,
+  ...values,
+});
+
+let api: FakeApi;
+
+beforeAll(() => loadText(module));
+
+beforeEach(() => {
+  api = new FakeApi();
+  vi.stubGlobal("fetch", api.fetch);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly onChange: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe() {
+        this.onChange([{ isIntersecting: true }]);
+      }
+      disconnect() {
+        // nothing to release
+      }
+    },
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const Page = module.page;
+const field = () => screen.getByLabelText<HTMLTextAreaElement>("Write a message");
+
+async function write(text: string) {
+  render(<Page />);
+  await screen.findByText(/Answers come from the test model/);
+  fireEvent.change(field(), { target: { value: text } });
+}
+
+async function send(text: string) {
+  await write(text);
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await screen.findByRole("button", { name: "Stop" });
+}
+
+test("a reply arrives in parts and the conversation appears in the list", async () => {
+  await send("سلام");
+  expect(field().value).toBe("");
+  const log = screen.getByRole("log");
+  expect(log.textContent).toContain("سلام");
+  expect(log.getAttribute("aria-busy")).toBe("true");
+  await screen.findByRole("button", { name: "سلام" });
+
+  act(() => {
+    api.push({ type: "delta", text: "درود " }, true);
+  });
+  await screen.findByText("درود");
+  act(() => {
+    api.push({ type: "delta", text: "**بر تو**" });
+    api.push({ type: "end", reply: message({ id: 2, text: "درود **بر تو**" }) });
+    api.close();
+  });
+  await screen.findByRole("button", { name: "Send" });
+  expect(screen.getByText("بر تو").tagName).toBe("STRONG");
+  expect(log.getAttribute("aria-busy")).toBe("false");
+});
+
+test("Shift+Enter, and Enter while composing, do not send", async () => {
+  await write("にほん");
+  fireEvent.keyDown(field(), { key: "Enter", shiftKey: true });
+  fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
+  fireEvent.keyDown(field(), { key: "Enter", keyCode: 229 });
+  expect(api.calls).toEqual([]);
+  expect(field().value).toBe("にほん");
+});
+
+test("Stop asks the server, and the text so far stays", async () => {
+  await send("hello");
+  act(() => {
+    api.push({ type: "delta", text: "half" });
+  });
+  await screen.findByText("half");
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(api.calls.at(-1)).toBe("POST /conversations/c1/stop");
+  act(() => {
+    api.push({ type: "end", reply: message({ id: 2, text: "half", state: "stopped" }) });
+  });
+  await screen.findByText("Stopped.");
+  expect(screen.getByText("half")).toBeTruthy();
+});
+
+test("a failed reply says why, and a lost server is noticed", async () => {
+  await send("hello");
+  act(() => {
+    const reply = message({ id: 2, text: "part", state: "failed", error: "wrong_key" });
+    api.push({ type: "end", reply });
+  });
+  expect((await screen.findByRole("alert")).textContent).toContain("refused the key");
+  expect(screen.getByText("part")).toBeTruthy();
+
+  fireEvent.change(field(), { target: { value: "again" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByRole("button", { name: "Stop" });
+  act(() => {
+    api.close();
+  });
+  await screen.findByText(/Jimi stopped before/);
+});
+
+test("a message that was not sent is given back", async () => {
+  api.sendStatus = 503;
+  await write("precious");
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByRole("alert");
+  expect(field().value).toBe("precious");
+});
+
+test("without a key nothing can be sent, and the page says what to do", async () => {
+  api.model = { model: "gpt", is_test: false, problem: "missing_key" };
+  render(<Page />);
+  expect((await screen.findByRole("alert")).textContent).toContain("The key for gpt is not set");
+  fireEvent.change(field(), { target: { value: "hello" } });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(api.calls).toEqual([]);
+});
+
+test("a real model is named, together with what it receives", async () => {
+  api.model = { model: "gpt", is_test: false, problem: null };
+  render(<Page />);
+  await screen.findByText(/sends this whole conversation to gpt/);
+  expect(screen.queryByText("Test model")).toBeNull();
+});
+
+test("a conversation is opened, renamed, and deleted only after a second question", async () => {
+  api.threads.set("a", { title: "First", messages: [message({ text: "old reply" })] });
+  render(<Page />);
+  fireEvent.click(await screen.findByRole("button", { name: "First" }));
+  await screen.findByText("old reply");
+
+  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  fireEvent.change(screen.getByLabelText("Name of the conversation"), {
+    target: { value: "Second" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("heading", { name: "Second" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+  expect(api.threads.size).toBe(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+  await waitFor(() => {
+    expect(screen.queryByText("old reply")).toBeNull();
+  });
+  expect(api.threads.size).toBe(0);
+});
+
+test("closing the page closes the connection, so the server can stop the reply", async () => {
+  await send("hello");
+  cleanup();
+  expect(api.aborted).toBe(true);
+});

@@ -141,7 +141,7 @@ export function Shell({ modules }: { modules: Modules }) {
               aria-labelledby={tabId(id)}
               tabIndex={0}
               hidden={id !== tabs.active}
-              className="-outline-offset-2"
+              className="h-full -outline-offset-2"
             >
               <ErrorBoundary
                 message={t("crash.page")}

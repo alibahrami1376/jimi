@@ -1,0 +1,19 @@
+[project]
+name = "jimi-module-chat"
+version = "0.1.0"
+description = "Chat"
+requires-python = ">=3.14"
+dependencies = ["fastapi", "jimi-sdk", "sqlalchemy"]
+
+[project.entry-points."jimi.modules"]
+chat = "jimi_module_chat:module"
+
+[tool.uv.sources]
+jimi-sdk = { workspace = true }
+
+[tool.uv.build-backend]
+module-name = "jimi_module_chat"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.15"]
+build-backend = "uv_build"

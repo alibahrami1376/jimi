@@ -1,0 +1,175 @@
+import json
+import threading
+import time
+from collections.abc import Iterator
+from typing import Any
+
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+
+# The fixtures come from modules/conftest.py. They run the real app on jimi_test: `client` in
+# this process, `live` behind a real HTTP server, which is needed to see a reply arrive in parts.
+URL = "/api/modules/chat"
+type Client = TestClient | httpx2.Client
+
+
+def use_model(client: Client, scenario: str) -> None:
+    connection = {"type": "test", "model": scenario}
+    assert client.put("/api/model", json=connection).status_code == 200
+
+
+def create(client: Client) -> str:
+    return client.post(f"{URL}/conversations").json()["id"]
+
+
+def read(client: Client, id: str) -> dict[str, Any]:
+    return client.get(f"{URL}/conversations/{id}").json()
+
+
+def events(lines: Iterator[str]) -> Iterator[dict[str, Any]]:
+    for line in lines:
+        if line.startswith("data: "):
+            yield json.loads(line.removeprefix("data: "))
+
+
+def send(client: Client, id: str, text: str) -> list[dict[str, Any]]:
+    url = f"{URL}/conversations/{id}/messages"
+    with client.stream("POST", url, json={"text": text}) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        return list(events(response.iter_lines()))
+
+
+def wait_for_state(client: Client, id: str, state: str) -> dict[str, Any]:
+    deadline = time.monotonic() + 10
+    while (reply := read(client, id)["messages"][-1])["state"] != state:
+        assert time.monotonic() < deadline, reply["state"]
+        time.sleep(0.05)
+    return reply
+
+
+def test_conversation_is_answered_and_kept(client: TestClient) -> None:
+    use_model(client, "normal")
+    id = create(client)
+    assert read(client, id)["title"] == ""
+
+    got = send(client, id, "  سلام   دنیا\n<b>hi</b>")
+    assert [event["type"] for event in got[:2]] == ["start", "delta"]
+    assert [event["type"] for event in got].count("end") == 1
+    text = "".join(event["text"] for event in got if event["type"] == "delta")
+    assert got[-1]["reply"]["text"] == text
+    assert text.endswith("<b>hi</b>")
+
+    conversation = read(client, id)
+    assert conversation["title"] == "سلام دنیا <b>hi</b>"
+    user, reply = conversation["messages"]
+    assert (user["role"], user["text"]) == ("user", "  سلام   دنیا\n<b>hi</b>")
+    assert (reply["role"], reply["state"], reply["text"]) == ("assistant", "complete", text)
+    assert reply["run_id"]
+    assert client.get(f"{URL}/conversations").json()[0]["id"] == id
+
+
+def test_rename_and_delete(client: TestClient) -> None:
+    id = create(client)
+    url = f"{URL}/conversations/{id}"
+    assert client.patch(url, json={"title": " My chat "}).json()["title"] == "My chat"
+    assert client.patch(url, json={"title": "  "}).status_code == 422
+    send(client, id, "hello")
+    assert read(client, id)["title"] == "My chat"
+    assert client.delete(url).status_code == 204
+    for response in (client.get(url), client.delete(url), client.patch(url, json={"title": "x"})):
+        assert response.status_code == 404
+    assert client.post(f"{url}/messages", json={"text": "x"}).status_code == 404
+    assert client.post(f"{url}/messages", json={"text": "x"}).status_code == 404
+
+
+@pytest.mark.parametrize("text", ["", " \n ", "a\x00b", "x" * 100_001])
+def test_unusable_text_is_refused(client: TestClient, text: str) -> None:
+    id = create(client)
+    response = client.post(f"{URL}/conversations/{id}/messages", json={"text": text})
+    assert response.status_code == 422
+    assert read(client, id)["messages"] == []
+
+
+def test_failed_reply_keeps_its_text(client: TestClient) -> None:
+    use_model(client, "error")
+    id = create(client)
+    end = send(client, id, "hello")[-1]
+    assert (end["reply"]["state"], end["reply"]["error"]) == ("failed", "network")
+    assert end["reply"]["text"]
+    assert read(client, id)["messages"][-1] == end["reply"]
+
+    use_model(client, "normal")
+    assert send(client, id, "again")[-1]["reply"]["state"] == "complete"
+    assert len(read(client, id)["messages"]) == 4
+
+
+def test_missing_key_is_reported(client: TestClient) -> None:
+    client.put("/api/model", json={"type": "openai", "model": "any"})
+    state = client.get(f"{URL}/model").json()
+    assert state == {"model": "any", "is_test": False, "problem": "missing_key"}
+    id = create(client)
+    assert send(client, id, "hello")[-1]["reply"]["error"] == "missing_key"
+
+
+def test_stop_and_second_send(live: httpx2.Client, client: TestClient) -> None:
+    use_model(live, "slow")
+    id = create(live)
+    url = f"{URL}/conversations/{id}"
+    with live.stream("POST", f"{url}/messages", json={"text": "hello"}) as response:
+        incoming = events(response.iter_lines())
+        start = next(incoming)
+        assert (start["type"], start["reply"]["state"]) == ("start", "answering")
+        assert next(incoming)["type"] == "delta"
+        assert read(live, id)["messages"][-1]["state"] == "answering"
+        assert live.post(f"{url}/messages", json={"text": "too soon"}).status_code == 409
+
+        # A server that is not writing this reply knows that nobody will finish it.
+        assert read(client, id)["messages"][-1]["state"] == "interrupted"
+
+        assert live.post(f"{url}/stop").status_code == 204
+        end = list(incoming)[-1]
+    assert end["reply"]["state"] == "stopped"
+    assert end["reply"]["text"]
+    messages = read(live, id)["messages"]
+    assert messages[-1] == end["reply"]
+    assert len(messages) == 2
+    assert live.post(f"{url}/stop").status_code == 204  # nothing left to stop
+
+
+def test_closing_the_page_stops_the_reply(live: httpx2.Client) -> None:
+    use_model(live, "slow")
+    id = create(live)
+    url = f"{URL}/conversations/{id}/messages"
+    with live.stream("POST", url, json={"text": "hello"}) as response:
+        incoming = events(response.iter_lines())
+        next(incoming)
+        next(incoming)
+    assert wait_for_state(live, id, "stopped")["text"]
+
+
+def test_delete_while_answering(live: httpx2.Client) -> None:
+    use_model(live, "slow")
+    id = create(live)
+    got: list[dict[str, Any]] = []
+    thread = threading.Thread(target=lambda: got.extend(send(live, id, "hello")))
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not read(live, id)["messages"]:
+        assert time.monotonic() < deadline
+    assert live.delete(f"{URL}/conversations/{id}").status_code == 204
+    thread.join(10)
+    assert got[-1]["reply"]["state"] == "stopped"
+    assert live.get(f"{URL}/conversations/{id}").status_code == 404
+
+
+def test_switched_off_chat_does_not_answer(client: TestClient) -> None:
+    id = create(client)
+    assert client.patch(URL, json={"enabled": False}).json()["state"] == "disabled"
+    assert client.get(f"{URL}/conversations").status_code == 404
+    response = client.post(f"{URL}/conversations/{id}/messages", json={"text": "x"})
+    assert response.status_code == 404
+    assert client.get("/api/health").json()["status"] == "ok"
+    assert client.patch(URL, json={"enabled": True}).json()["state"] == "enabled"
+    assert read(client, id)["messages"] == []

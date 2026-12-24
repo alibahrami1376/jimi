@@ -10,6 +10,7 @@ resolution-markers = [
 [manifest]
 members = [
     "jimi-core",
+    "jimi-module-chat",
     "jimi-sdk",
 ]
 
@@ -707,6 +708,23 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.16" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1" },
     { name = "uvicorn", specifier = ">=0.58" },
+]
+
+[[package]]
+name = "jimi-module-chat"
+version = "0.1.0"
+source = { editable = "modules/chat" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "jimi-sdk" },
+    { name = "sqlalchemy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi" },
+    { name = "jimi-sdk", editable = "packages/sdk" },
+    { name = "sqlalchemy" },
 ]
 
 [[package]]
