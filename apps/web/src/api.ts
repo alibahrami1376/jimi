@@ -34,7 +34,17 @@ export interface ConnectionOption {
 }
 
 export interface ModelSettings {
-  connection: Connection | null;
+  /** What is used now. A field is null while nothing sets it. */
+  connection: { [Field in keyof Connection]: Connection[Field] | null };
+  /** Fields that .env sets, each with its variable. */
+  environment: Partial<Record<keyof Connection, string>>;
+  environment_error:
+    | "unknown_provider"
+    | "test_model_off"
+    | "address_not_used"
+    | "bad_address"
+    | "bad_name"
+    | null;
   options: ConnectionOption[];
 }
 

@@ -9,6 +9,9 @@ KEYS = (
     "openai_compatible_api_key",
     "anthropic_api_key",
     "google_api_key",
+    "jimi_model_provider",
+    "jimi_model_name",
+    "jimi_model_base_url",
 )
 
 
@@ -33,7 +36,7 @@ def read_test_database_url() -> URL:
     return require_test_database(raw_url)
 
 
-def make_settings(url: URL, **changes: SecretStr | bool | None) -> Settings:
+def make_settings(url: URL, **changes: SecretStr | str | bool | None) -> Settings:
     """Settings for a test. Everything is given, so no real key is ever read from ``.env``."""
     values: dict[str, object] = {key: None for key in KEYS}
     values |= {"jimi_test_model": False, "jimi_langsmith_tracing": False} | changes

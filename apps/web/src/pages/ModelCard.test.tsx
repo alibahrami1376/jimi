@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import type { Connection, ConnectionOption } from "../api";
+import type { Connection, ConnectionOption, ModelSettings } from "../api";
 import { i18n } from "../i18n";
 import { ModelCard } from "./ModelCard";
 
@@ -19,11 +19,15 @@ const OPTIONS = [
 ];
 
 let connection: Connection | null;
+let environment: ModelSettings["environment"];
+let environmentError: ModelSettings["environment_error"];
 let sent: [string, unknown][];
 let testAnswer: () => Response;
 
 beforeEach(() => {
   connection = null;
+  environment = {};
+  environmentError = null;
   sent = [];
   testAnswer = () => Response.json({ error: null });
   // Radix measures radio buttons inside a form, which jsdom cannot do.
@@ -41,7 +45,14 @@ beforeEach(() => {
       if (url.endsWith("/test")) return Promise.resolve(testAnswer());
       connection = body;
     }
-    return Promise.resolve(Response.json({ connection, options: OPTIONS }));
+    return Promise.resolve(
+      Response.json({
+        connection: connection ?? { type: null, model: null, address: null },
+        environment,
+        environment_error: environmentError,
+        options: OPTIONS,
+      }),
+    );
   });
 });
 
@@ -103,4 +114,25 @@ test("the test says what it costs, and reports the result", async () => {
   testAnswer = () => Response.json({ error: "unknown_model" });
   fireEvent.click(button("Test connection"));
   await screen.findByText(i18n.t("model.error.unknown_model"));
+});
+
+test("fields from .env are read-only and name their variable", async () => {
+  connection = { type: "openai", model: "env-model", address: null };
+  environment = { type: "JIMI_MODEL_PROVIDER", model: "JIMI_MODEL_NAME" };
+  render(<ModelCard />);
+  const name = await screen.findByLabelText<HTMLInputElement>("Model name");
+  expect(name.value).toBe("env-model");
+  expect(name.readOnly).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("radio", { name: "Anthropic" }).disabled).toBe(true);
+  expect(screen.getByText(/Set by JIMI_MODEL_PROVIDER/)).toBeTruthy();
+  expect(screen.getByText(/Set by JIMI_MODEL_NAME/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(button("Test connection").disabled).toBe(false);
+});
+
+test("a mistake in .env is explained instead of the form", async () => {
+  environmentError = "address_not_used";
+  render(<ModelCard />);
+  expect((await screen.findByRole("alert")).textContent).toContain("JIMI_MODEL_BASE_URL");
+  expect(screen.queryByLabelText("Model name")).toBeNull();
 });

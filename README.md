@@ -55,6 +55,8 @@ Jimi uses one model at a time: OpenAI, Anthropic, Google Gemini, or any address 
 2. On the Settings page, choose the type, write the model's name, and press Save. **Test connection** sends one short request, which a paid account is charged for.
 3. Open Chat.
 
+You can also set the model in `.env`: `JIMI_MODEL_PROVIDER` (`openai`, `openai_compatible`, `anthropic` or `google`), `JIMI_MODEL_NAME`, and `JIMI_MODEL_BASE_URL` for an OpenAI-compatible address, which also selects that type. Each one that is set wins over Settings, where it is then read-only. Empty the line and restart to get the saved choice back.
+
 To try Jimi without a key, set `JIMI_TEST_MODEL=true` in `.env`, restart, and choose the test model. Its name picks what happens: `normal`, `slow` or `error`.
 
 **What is sent.** Each chat message sends that whole conversation to the provider: your messages and the model's earlier replies, nothing else. Longer conversations therefore cost more. Closing the page or pressing Stop ends the request. LangSmith tracing is off, whatever other `LANGSMITH_*` variables say, unless you set `JIMI_LANGSMITH_TRACING=true`; it then also receives every conversation.

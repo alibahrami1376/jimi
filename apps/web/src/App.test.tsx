@@ -35,7 +35,7 @@ function answer(url: string, init?: RequestInit): Response {
     if (init?.method === "PUT") theme = (body as { theme: string }).theme;
     return Response.json({ theme });
   }
-  if (url === "/api/model") return Response.json({ connection: null, options: [] });
+  if (url === "/api/model") return Response.json({ connection: {}, environment: {}, options: [] });
   if (init?.method === "PATCH") {
     const id = url.split("/").at(-1);
     const state = (body as { enabled: boolean }).enabled ? "enabled" : "disabled";

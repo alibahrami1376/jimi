@@ -58,18 +58,26 @@ function StatusLine({ status }: { status: Status }) {
   }
 }
 
-function ModelForm({ connection, options }: ModelSettings) {
+function ModelForm({ connection, environment, options }: ModelSettings) {
   const { t } = useTranslation();
   const [saved, setSaved] = useState(connection);
   const [type, setType] = useState<ConnectionType>(
-    options.find((option) => option.type === connection?.type)?.type ?? "openai",
+    options.find((option) => option.type === connection.type)?.type ?? "openai",
   );
-  const [model, setModel] = useState(connection?.model ?? "");
-  const [address, setAddress] = useState(connection?.address ?? "");
+  const [model, setModel] = useState(connection.model ?? "");
+  const [address, setAddress] = useState(connection.address ?? "");
   const [status, setStatus] = useState<Status>({ kind: "idle" });
 
   const option = options.find((known) => known.type === type);
   const hasAddress = type === "openai_compatible";
+  const fromEnv = (field: keyof Connection) => {
+    const variable = environment[field];
+    return variable === undefined ? undefined : t("model.fromEnv", { variable });
+  };
+  const nothingToSave =
+    environment.type !== undefined &&
+    environment.model !== undefined &&
+    (!hasAddress || environment.address !== undefined);
   const busy = status.kind === "saving" || status.kind === "testing";
   const incomplete = !model.trim() || (hasAddress && !address.trim());
   const values: Connection = { type, model, address: hasAddress ? address : null };
@@ -104,20 +112,22 @@ function ModelForm({ connection, options }: ModelSettings) {
       className="grid gap-section"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!busy) void save();
+        if (!busy && !nothingToSave) void save();
       }}
     >
       <RadioGroup
         aria-label={t("model.typeLabel")}
         value={type}
-        disabled={busy}
+        disabled={busy || environment.type !== undefined}
         onValueChange={(value) => {
           const next = options.find((known) => known.type === value);
           // A name from one provider means nothing to another.
           if (next)
             change(() => {
               setType(next.type);
-              setModel(next.type === saved?.type ? saved.model : "");
+              if (environment.model === undefined) {
+                setModel(next.type === saved.type ? (saved.model ?? "") : "");
+              }
             });
         }}
       >
@@ -127,11 +137,14 @@ function ModelForm({ connection, options }: ModelSettings) {
           </RadioItem>
         ))}
       </RadioGroup>
+      {environment.type !== undefined && (
+        <p className="text-caption text-muted-foreground">{fromEnv("type")}</p>
+      )}
       <TextField
         label={t("model.name")}
-        hint={t(`model.example.${type}`)}
+        hint={fromEnv("model") ?? t(`model.example.${type}`)}
         value={model}
-        readOnly={busy}
+        readOnly={busy || environment.model !== undefined}
         dir="ltr"
         spellCheck={false}
         autoComplete="off"
@@ -144,9 +157,9 @@ function ModelForm({ connection, options }: ModelSettings) {
       {hasAddress && (
         <TextField
           label={t("model.address")}
-          hint={t("model.addressHint")}
+          hint={fromEnv("address") ?? t("model.addressHint")}
           value={address}
-          readOnly={busy}
+          readOnly={busy || environment.address !== undefined}
           dir="ltr"
           spellCheck={false}
           autoComplete="off"
@@ -160,9 +173,11 @@ function ModelForm({ connection, options }: ModelSettings) {
       {option && <KeyLine option={option} />}
       <div className="grid gap-item">
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={incomplete} aria-disabled={busy}>
-            {t("model.save")}
-          </Button>
+          {!nothingToSave && (
+            <Button type="submit" disabled={incomplete} aria-disabled={busy}>
+              {t("model.save")}
+            </Button>
+          )}
           <Button
             variant="outline"
             disabled={incomplete}
@@ -219,7 +234,13 @@ export function ModelCard() {
           {t("model.loadFailed")}
         </Alert>
       )}
-      {settings !== null && settings !== "failed" && <ModelForm {...settings} />}
+      {settings !== null &&
+        settings !== "failed" &&
+        (settings.environment_error === null ? (
+          <ModelForm {...settings} />
+        ) : (
+          <Alert>{t(`model.envError.${settings.environment_error}`)}</Alert>
+        ))}
     </Card>
   );
 }

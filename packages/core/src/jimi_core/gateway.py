@@ -40,6 +40,7 @@ from jimi_core import tables
 from jimi_core.config import Settings
 from jimi_core.connections import Connection, ConnectionType, build_model, key_for
 from jimi_core.database import DatabaseUnavailableError, core_transaction
+from jimi_core.model_choice import ModelChoice, combine, read_environment
 from jimi_core.model_errors import classify, failed, http_status
 from jimi_core.runs import RunRecorder
 
@@ -116,19 +117,44 @@ class ModelService:
         self._engine = engine
         self._settings = settings
         self.runs = RunRecorder(engine)
+        self.environment = read_environment(settings)
 
-    async def get_connection(self) -> Connection | None:
+    async def _get_saved(self) -> ModelChoice:
         query = select(tables.settings.c.value).where(tables.settings.c.key == "model")
         async with core_transaction(self._engine) as database:
             value = await database.scalar(query)
         try:
-            return Connection.model_validate(value) if value else None
+            return ModelChoice.model_validate(value or {})
         except ValidationError:
             logger.error("The stored model connection is not valid")
-            return None
+            return ModelChoice()
+
+    async def get_choice(self) -> ModelChoice:
+        """What is used now: the environment first, then Settings."""
+        if self.environment.error:
+            return ModelChoice()
+        return combine(self.environment.choice, await self._get_saved())
+
+    async def get_connection(self) -> Connection | None:
+        return (await self.get_choice()).connection()
+
+    def is_allowed(self, connection: Connection) -> bool:
+        """Whether these values leave alone everything that the environment sets."""
+        chosen = self.environment.choice
+        return not self.environment.error and all(
+            getattr(chosen, field) == getattr(connection, field)
+            for field in self.environment.locked
+        )
 
     async def set_connection(self, connection: Connection) -> None:
-        value = connection.model_dump(mode="json")
+        # A field from the environment keeps its saved value, which is back in use once the
+        # line in .env is cleared.
+        keep = set(self.environment.locked)
+        if "type" in keep and connection.type is not ConnectionType.OPENAI_COMPATIBLE:
+            keep.add("address")
+        saved = (await self._get_saved()).model_dump(mode="json")
+        new = connection.model_dump(mode="json")
+        value = {field: (saved if field in keep else new)[field] for field in new}
         async with core_transaction(self._engine) as database:
             await database.execute(
                 insert(tables.settings)

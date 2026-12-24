@@ -75,6 +75,14 @@
     },
     "address": "Address",
     "addressHint": "For Ollama on this computer: http://127.0.0.1:11434/v1. Your messages, and OPENAI_COMPATIBLE_API_KEY if it is set, are sent to this address.",
+    "fromEnv": "Set by {{variable}} in the .env file. To change it, edit that line and restart Jimi. To choose here, empty it.",
+    "envError": {
+      "unknown_provider": "JIMI_MODEL_PROVIDER in the .env file is not a known type. Use openai, openai_compatible, anthropic or google, then restart Jimi.",
+      "test_model_off": "JIMI_MODEL_PROVIDER in the .env file asks for the test model, which also needs JIMI_TEST_MODEL=true. Restart Jimi after the change.",
+      "address_not_used": "JIMI_MODEL_BASE_URL in the .env file works only with the type openai_compatible. Empty it, or change JIMI_MODEL_PROVIDER, then restart Jimi.",
+      "bad_address": "JIMI_MODEL_BASE_URL in the .env file must start with http:// or https:// and may not contain a user name, password or query. Correct it, then restart Jimi.",
+      "bad_name": "JIMI_MODEL_NAME in the .env file is too long. Correct it, then restart Jimi."
+    },
     "keySet": "{{variable}} is set.",
     "keyMissing": "{{variable}} is not set. Add it to the .env file, then restart Jimi.",
     "keyOptional": "{{variable}} is not set. A server on your own computer usually needs no key. If yours does, add it to the .env file, then restart Jimi.",

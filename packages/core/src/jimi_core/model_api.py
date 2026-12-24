@@ -4,6 +4,7 @@ from pydantic import BaseModel
 
 from jimi_core.connections import Connection, ConnectionType, key_for
 from jimi_core.gateway import ModelService
+from jimi_core.model_choice import ChoiceError, ModelChoice
 
 router = APIRouter(prefix="/api/model")
 
@@ -17,7 +18,11 @@ class ConnectionOption(BaseModel):
 
 
 class ModelSettings(BaseModel):
-    connection: Connection | None
+    connection: ModelChoice
+    """What is used now. A field is empty while nothing sets it."""
+    environment: dict[str, str]
+    """Fields that .env sets, each with its variable. They cannot be changed here."""
+    environment_error: ChoiceError | None
     options: list[ConnectionOption]
 
 
@@ -35,7 +40,9 @@ def _option(type: ConnectionType, request: Request) -> ConnectionOption:
     )
 
 
-def _check_offered(models: ModelService, connection: Connection) -> None:
+def _check(models: ModelService, connection: Connection) -> None:
+    if not models.is_allowed(connection):
+        raise HTTPException(409, "This is set in the environment. Change it in .env.")
     if not models.is_offered(connection.type):
         raise HTTPException(409, "The test model is switched off. Set JIMI_TEST_MODEL=true.")
 
@@ -43,15 +50,19 @@ def _check_offered(models: ModelService, connection: Connection) -> None:
 @router.get("")
 async def get_model(request: Request) -> ModelSettings:
     models: ModelService = request.app.state.models
-    connection = await models.get_connection()
     options = [_option(type, request) for type in ConnectionType if models.is_offered(type)]
-    return ModelSettings(connection=connection, options=options)
+    return ModelSettings(
+        connection=await models.get_choice(),
+        environment=models.environment.locked,
+        environment_error=models.environment.error,
+        options=options,
+    )
 
 
 @router.put("")
 async def put_model(connection: Connection, request: Request) -> ModelSettings:
     models: ModelService = request.app.state.models
-    _check_offered(models, connection)
+    _check(models, connection)
     await models.set_connection(connection)
     return await get_model(request)
 
@@ -60,7 +71,7 @@ async def put_model(connection: Connection, request: Request) -> ModelSettings:
 async def test_model(connection: Connection, request: Request) -> TestResult:
     """Send one small request with these values, without saving them."""
     models: ModelService = request.app.state.models
-    _check_offered(models, connection)
+    _check(models, connection)
     message = ModelMessage(role="user", content="Reply with the single word OK.")
     call = ModelRequest(messages=(message,))
     error: ModelErrorCode | None = None

@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     google_api_key: SecretStr | None = None
 
+    # Each one that is set wins over the choice saved in Settings. They are checked when they are
+    # used, in model_choice.py, so that a mistake is shown in Settings and does not stop Jimi.
+    jimi_model_provider: str | None = None
+    jimi_model_name: str | None = None
+    jimi_model_base_url: str | None = None
+
     jimi_test_model: bool = False
     """Offers the built-in test model in Settings."""
     jimi_langsmith_tracing: bool = False

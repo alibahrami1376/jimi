@@ -293,3 +293,25 @@ async def test_foreign_environment_is_ignored(
 def test_bad_connections_are_refused(values: dict[str, str]) -> None:
     with pytest.raises(ValidationError):
         Connection.model_validate(values)
+
+
+async def test_openai_key_never_goes_to_an_address_from_the_environment(
+    migrated_url: URL, provider: Provider
+) -> None:
+    engine = create_engine(migrated_url)
+    settings = make_settings(
+        migrated_url,
+        openai_api_key=SecretStr(KEYS[ConnectionType.OPENAI]),
+        openai_compatible_api_key=SecretStr(KEYS[ConnectionType.OPENAI_COMPATIBLE]),
+        jimi_model_base_url=f"{provider.address}/v1",
+        jimi_model_name="good",
+    )
+    service = ModelService(engine, settings)
+    try:
+        events, _ = await collect(service, await service.get_connection())
+    finally:
+        await engine.dispose()
+    assert events[-1].type == "completed"
+    [(_, headers, _)] = provider.requests
+    assert KEYS[ConnectionType.OPENAI] not in str(headers)
+    assert KEYS[ConnectionType.OPENAI_COMPATIBLE] in str(headers)
