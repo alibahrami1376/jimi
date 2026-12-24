@@ -84,6 +84,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: uv run python scripts/new_module.py sample "نمونه Sample"
+      - name: Use a style that nothing else uses
+        run: echo 'export const probe = "mt-[4321px]";' > modules/sample/web/src/probe.ts
       - run: pnpm install --no-frozen-lockfile
       - run: uv run jimi migrate
       - run: uv run ruff check .
@@ -95,3 +97,5 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: Styles used only in a module reach the built CSS
+        run: grep -q 4321px apps/web/dist/assets/*.css

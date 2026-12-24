@@ -3,7 +3,7 @@
 
 /* Classes used outside the app's own folder. */
 @source "./";
-@source "../../../modules/*/web/src";
+@source "../../../modules/*/web/src/**/*.{ts,tsx}";
 
 @custom-variant dark (&:is(.dark *));
 
