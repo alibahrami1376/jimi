@@ -18,6 +18,7 @@ ERRORS: dict[str, tuple[int, str]] = {
     "no-credit": (429, "insufficient_quota"),
     "too-long": (400, "context_length_exceeded"),
     "odd-request": (400, "something_else"),
+    "no-temperature": (400, "Unsupported parameter: 'temperature' is not supported."),
     "broken": (500, "server_error"),
 }
 

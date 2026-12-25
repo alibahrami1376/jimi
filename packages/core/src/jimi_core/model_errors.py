@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 
 import httpx2
-from jimi_sdk import ModelErrorCode, ModelFailed
+from jimi_sdk import ModelErrorCode, ModelFailed, OptionName
 
 MESSAGES = {
     ModelErrorCode.NOT_CONFIGURED: "No model is connected.",
@@ -17,6 +17,7 @@ MESSAGES = {
     ModelErrorCode.NO_CREDIT: "The provider account has no credit left.",
     ModelErrorCode.TOO_LONG: "The conversation is too long for this model.",
     ModelErrorCode.REJECTED: "The provider rejected the request.",
+    ModelErrorCode.OPTION_NOT_ACCEPTED: "The model does not accept one of the settings.",
     ModelErrorCode.NETWORK: "The connection to the provider was lost.",
     ModelErrorCode.TIMEOUT: "The provider took too long to answer.",
     ModelErrorCode.PROVIDER_ERROR: "The provider had an error.",
@@ -34,8 +35,8 @@ TOO_LONG = (
 WRONG_KEY = ("api_key_invalid", "api key not valid", "invalid_api_key")
 
 
-def failed(code: ModelErrorCode) -> ModelFailed:
-    return ModelFailed(code=code, message=MESSAGES[code])
+def failed(code: ModelErrorCode, options: tuple[OptionName, ...] = ()) -> ModelFailed:
+    return ModelFailed(code=code, message=MESSAGES[code], options=options)
 
 
 def _chain(error: BaseException | None) -> Iterator[BaseException]:
@@ -55,9 +56,14 @@ def http_status(error: BaseException) -> int | None:
     return None
 
 
+def error_text(error: BaseException) -> str:
+    """Only for looking for words. It may quote the key or the conversation."""
+    return " ".join(str(link) for link in _chain(error))
+
+
 def classify(error: BaseException) -> ModelErrorCode:
     chain = list(_chain(error))
-    text = " ".join(str(link) for link in chain).lower()
+    text = error_text(error).lower()
     status = http_status(error)
     if status is not None:
         if any(word in text for word in NO_CREDIT) or status == 402:

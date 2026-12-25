@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from jimi_module_chat.history import choose, to_model
 from jimi_module_chat.runs import attach_runs
+from jimi_module_chat.settings import ChatSettings
 from jimi_module_chat.store import Message, MessageState, SentRecord, Store
 
 logger = logging.getLogger(__name__)
@@ -90,13 +91,20 @@ class Answers:
                 return None
             message, reply = saved
             history = await self._store.list_messages(conversation_id)
-            chosen = choose(old for old in history if old.id < reply.id)
-            sent = SentRecord([old.id for old in chosen], system_prompt=None)
+            settings = await self._store.get_settings(conversation_id) or ChatSettings()
+            chosen = choose((m for m in history if m.id < reply.id), settings.history_limit)
+            sent = SentRecord(
+                [old.id for old in chosen], settings.system_prompt, settings.history_limit
+            )
             await self._store.save_sent(reply.id, sent)
         except BaseException:
             self._active.pop(conversation_id, None)
             raise
-        request = ModelRequest(run_id=run_id, messages=to_model(sent.system_prompt, chosen))
+        request = ModelRequest(
+            run_id=run_id,
+            messages=to_model(settings.system_prompt, chosen),
+            options=settings.options,
+        )
         answer.events.put_nowait(Started(message=message, reply=reply))
         answer.task = asyncio.create_task(self._write(conversation_id, answer, request, reply))
         return self._follow(answer)
@@ -132,6 +140,7 @@ class Answers:
                 elif isinstance(event, ModelFailed):
                     reply.state = MessageState.FAILED
                     reply.error = event.code
+                    reply.refused_options = event.options or None
         except Exception as error:
             logger.error("Reply %d failed: %s", reply.id, type(error).__name__)
             reply.state = MessageState.FAILED

@@ -15,13 +15,15 @@ function isComposing(event: KeyboardEvent): boolean {
 
 interface ComposerProps {
   model: ModelState | null;
+  /** `null` sends the whole conversation. */
+  historyLimit: number | null;
   /** A reply is being written, here or in another window. */
   answering: boolean;
   onSend: (text: string) => Promise<SendProblem | null>;
   onStop: () => void;
 }
 
-export function Composer({ model, answering, onSend, onStop }: ComposerProps) {
+export function Composer({ model, historyLimit, answering, onSend, onStop }: ComposerProps) {
   const text = useModuleText(ID);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -94,7 +96,11 @@ export function Composer({ model, answering, onSend, onStop }: ComposerProps) {
       </div>
       <p className="text-caption text-muted-foreground">
         {text("keys")}{" "}
-        {usable && text(model.is_test ? "sentToTest" : "sentTo", { model: model.model ?? "" })}
+        {usable &&
+          text(
+            model.is_test ? "sentToTest" : historyLimit === null ? "sentTo" : "sentToLimited",
+            { model: model.model ?? "", limit: historyLimit ?? 0 },
+          )}
       </p>
     </form>
   );

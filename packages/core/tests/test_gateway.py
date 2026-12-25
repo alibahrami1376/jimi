@@ -18,6 +18,7 @@ from jimi_core.requests import Sent, record
 from jimi_core.runs import ModuleRuns
 from jimi_sdk import (
     CancellationToken,
+    GenerationOptions,
     ModelCancelled,
     ModelCompleted,
     ModelDelta,
@@ -148,6 +149,92 @@ async def test_awkward_history_is_shown_as_it_was_sent(
     assert details.body == provider.requests[0][2]
     assert details.not_sent[0].meaning == "system"
     assert not {field.name for field in details.fields} & {f.name for f in details.not_sent}
+
+
+OPTIONS = GenerationOptions(temperature=0, top_p=0.5, max_tokens=50, stop=("END", "پایان"))
+VALUES = {"temperature": 0, "top_p": 0.5, "max_tokens": 50, "stop": ["END", "پایان"]}
+
+
+async def run_with(
+    service: ModelService, connection: Connection, options: GenerationOptions
+) -> tuple[ModelEvent, Run | None]:
+    request = ModelRequest(messages=AWKWARD, options=options)
+    events = [e async for e in service.stream("demo", connection, request, CancellationToken())]
+    runs = ModuleRuns(service._engine, "demo")  # pyright: ignore[reportPrivateUsage]
+    return events[-1], await runs.get(request.run_id)
+
+
+# These names make the libraries add or drop values by themselves.
+@pytest.mark.parametrize("model", ["good", "o1-any", "gpt-5"])
+@pytest.mark.parametrize("type", REAL_TYPES)
+async def test_options_are_sent_as_set_and_absent_when_empty(
+    service: ModelService, provider: Provider, type: ConnectionType, model: str
+) -> None:
+    connection = connect(type, model, provider)
+    for options, expected in [(GenerationOptions(), {}), (OPTIONS, VALUES)]:
+        request = ModelRequest(messages=AWKWARD, options=options)
+        preview = await service.preview(connection, request)
+        assert provider.requests == []  # a preview sends nothing
+
+        event, run = await run_with(service, connection, options)
+        assert event.type == "completed"
+        assert run
+        details = ModuleRuns(service._engine, "demo").describe_request(run, AWKWARD)  # pyright: ignore[reportPrivateUsage]
+        assert details
+        assert details.body == provider.requests.pop()[2]
+        assert preview.details == details
+
+        sent = {field.meaning: field.value for field in details.fields}
+        if type is ConnectionType.ANTHROPIC and not expected:
+            assert sent.pop("max_tokens")  # Anthropic requires it
+        assert {name: value for name, value in sent.items() if name in VALUES} == expected
+
+
+@pytest.mark.parametrize("type", REAL_TYPES)
+async def test_a_refused_option_is_named(
+    service: ModelService, provider: Provider, type: ConnectionType
+) -> None:
+    connection = connect(type, "no-temperature", provider)
+    event, run = await run_with(service, connection, OPTIONS)
+    assert isinstance(event, ModelFailed)
+    assert (event.code, event.options) == (ModelErrorCode.OPTION_NOT_ACCEPTED, ("temperature",))
+    assert run
+    assert run.error == ModelErrorCode.OPTION_NOT_ACCEPTED
+
+    # Without the option the same answer is not about it.
+    event, _ = await run_with(service, connection, GenerationOptions(max_tokens=5))
+    assert isinstance(event, ModelFailed)
+    assert (event.code, event.options) == (ModelErrorCode.REJECTED, ())
+
+
+@pytest.mark.parametrize(
+    ("type", "model", "options", "refused"),
+    [
+        # Beyond the documented limits.
+        (ConnectionType.OPENAI, "good", GenerationOptions(temperature=2.1), "temperature"),
+        (ConnectionType.ANTHROPIC, "good", GenerationOptions(temperature=1.1), "temperature"),
+        (ConnectionType.GOOGLE, "good", GenerationOptions(stop=tuple("abcdef")), "stop"),
+        # The library drops it without a word, or refuses it by itself.
+        (ConnectionType.OPENAI, "codex-any", GenerationOptions(stop=("END",)), "stop"),
+        (ConnectionType.ANTHROPIC, "claude-opus-5-6", GenerationOptions(top_p=0.5), "top_p"),
+        (ConnectionType.ANTHROPIC, "claude-opus-5-6", GenerationOptions(top_p=1), "top_p"),
+    ],
+)
+async def test_no_option_is_dropped_in_silence(
+    service: ModelService,
+    provider: Provider,
+    type: ConnectionType,
+    model: str,
+    options: GenerationOptions,
+    refused: str,
+) -> None:
+    connection = connect(type, model, provider)
+    event, _ = await run_with(service, connection, options)
+    assert isinstance(event, ModelFailed)
+    assert (event.code, event.options) == (ModelErrorCode.OPTION_NOT_ACCEPTED, (refused,))
+    preview = await service.preview(connection, ModelRequest(messages=AWKWARD, options=options))
+    assert preview.problem == event
+    assert provider.requests == []
 
 
 async def test_unknown_formats_are_not_recorded() -> None:

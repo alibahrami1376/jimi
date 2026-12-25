@@ -44,17 +44,17 @@ export function ThreadHeader({
         </h1>
         {model?.is_test && <Badge tone="destructive">{text("testModel")}</Badge>}
         {model?.model && !model.is_test && <Badge dir="ltr">{model.model}</Badge>}
+        <Button
+          variant="ghost"
+          size="icon"
+          title={text("sent.title")}
+          aria-label={text("sent.title")}
+          onClick={onShowSent}
+        >
+          <FileSearch aria-hidden className="size-4" />
+        </Button>
         {conversation && (
           <>
-            <Button
-              variant="ghost"
-              size="icon"
-              title={text("sent.title")}
-              aria-label={text("sent.title")}
-              onClick={onShowSent}
-            >
-              <FileSearch aria-hidden className="size-4" />
-            </Button>
             <Button
               variant="ghost"
               size="icon"

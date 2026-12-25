@@ -4,7 +4,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from typing import Any, NamedTuple, Self
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx2
 from langchain_core.language_models import BaseChatModel
@@ -95,26 +95,37 @@ def _add_hook(library_client: Any, hook: RequestHook) -> None:
         hooks.append(hook)
 
 
+# Nothing listens on the "discard" port.
+NOWHERE = "127.0.0.1:9"
+
+
 def build_model(
-    connection: Connection, key: SecretStr | None, on_request: RequestHook
+    connection: Connection, key: SecretStr | None, on_request: RequestHook, *, offline: bool = False
 ) -> BaseChatModel:
     """Build the LangChain model. Makes no request. ``on_request`` sees each one before it goes.
+
+    With ``offline`` its address leads nowhere, for a request that must not leave this computer.
 
     There are no automatic retries: each run is one request, and the user decides on the next.
     Each library is imported only when it is needed, because the three together take many
     seconds to load. Call this in a thread.
     """
+    address = connection.address or ADDRESSES.get(connection.type, "")
+    if offline:
+        address = urlunsplit(("http", NOWHERE, urlsplit(address).path, "", ""))
     match connection.type:
         case ConnectionType.OPENAI | ConnectionType.OPENAI_COMPATIBLE:
             from langchain_openai import ChatOpenAI
 
             openai = ChatOpenAI(
                 model=connection.model,
-                base_url=connection.address or ADDRESSES[ConnectionType.OPENAI],
+                base_url=address,
                 # Never None, which would make the library look for OPENAI_API_KEY itself.
                 api_key=key or SecretStr("none"),
                 max_retries=0,
                 stream_usage=True,
+                # Said explicitly, or the library sets one for some models.
+                temperature=None,
             )
             _add_hook(openai.root_async_client, on_request)
             return openai
@@ -125,7 +136,7 @@ def build_model(
                 model_name=connection.model,
                 timeout=None,
                 stop=None,
-                base_url=ADDRESSES[connection.type],
+                base_url=address,
                 api_key=key or SecretStr("none"),
                 max_retries=0,
             )
@@ -136,10 +147,11 @@ def build_model(
 
             return ChatGoogleGenerativeAI(
                 model=connection.model,
-                base_url=ADDRESSES[connection.type],
+                base_url=address,
                 api_key=key or SecretStr("none"),
                 max_retries=0,
                 vertexai=False,
+                temperature=None,  # said explicitly, or the library sets one
                 client_args={"event_hooks": {"request": [on_request]}},
             )
         case ConnectionType.TEST:

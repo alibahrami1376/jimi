@@ -14,7 +14,10 @@ function ReplyEnd({ reply, live }: { reply: Message; live: boolean }) {
   if (state === "answering") {
     return <Spinner label={text(live ? "answering" : "answeringElsewhere")} />;
   }
-  if (state === "failed") return <Alert>{text(`error.${error ?? "internal"}`)}</Alert>;
+  if (state === "failed") {
+    const options = (reply.refused_options ?? []).map((one) => text(`option.${one}`)).join(", ");
+    return <Alert>{text(`error.${error ?? "internal"}`, { options })}</Alert>;
+  }
   if (state === "interrupted") return <Alert>{text("interrupted")}</Alert>;
   const note =
     state === "stopped"

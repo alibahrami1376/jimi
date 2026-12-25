@@ -131,6 +131,7 @@
       "rate_limited": "The provider is receiving too many requests. Wait a little, then try again.",
       "no_credit": "The provider account has no credit left.",
       "too_long": "The request is too long for this model.",
+      "option_not_accepted": "The model does not accept one of the settings of the request.",
       "rejected": "The provider rejected the request. This model may not support chat.",
       "network": "The provider could not be reached. Check the address and your internet connection.",
       "timeout": "The provider took too long to answer.",

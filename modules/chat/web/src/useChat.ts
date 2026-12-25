@@ -4,10 +4,14 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import {
   createConversation,
   deleteConversation,
-  getMessages,
+  getDefaultSettings,
+  getThread,
   listConversations,
+  putDefaultSettings,
+  putSettings,
   renameConversation,
   sendMessage,
+  type ChatSettings,
   type Conversation,
   type Message,
 } from "./api";
@@ -28,7 +32,12 @@ export function useChat() {
   const [listFailed, setListFailed] = useState(false);
   /** `null` is a new conversation, which is created with its first message. */
   const [selected, setSelected] = useState<string | null>(null);
+  /** Stays the same while an empty page becomes a conversation, so nothing typed is lost. */
+  const [fresh, setFresh] = useState<{ count: number; id: string | null }>({ count: 0, id: null });
   const [threads, setThreads] = useState<Record<string, Message[]>>({});
+  const [settings, setSettings] = useState<Record<string, ChatSettings>>({});
+  /** What a new conversation starts with. */
+  const [defaults, setDefaults] = useState<ChatSettings | null>(null);
   const [failedThread, setFailedThread] = useState<string | null>(null);
   /** Conversations whose reply is arriving in this window. */
   const [live, setLive] = useState<ReadonlySet<string>>(new Set());
@@ -43,10 +52,15 @@ export function useChat() {
     }
   }, []);
 
+  const loadDefaults = useCallback(() => {
+    getDefaultSettings().then(setDefaults, () => undefined);
+  }, []);
+
   const loadThread = useCallback(async (id: string) => {
     try {
-      const messages = await getMessages(id);
-      setThreads((all) => ({ ...all, [id]: messages }));
+      const thread = await getThread(id);
+      setThreads((all) => ({ ...all, [id]: thread.messages }));
+      setSettings((all) => ({ ...all, [id]: thread.settings }));
       setFailedThread((failed) => (failed === id ? null : failed));
     } catch {
       setFailedThread(id);
@@ -56,7 +70,8 @@ export function useChat() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- sets state only after the call
     void loadList();
-  }, [loadList]);
+    loadDefaults();
+  }, [loadList, loadDefaults]);
 
   // Closing the page closes its connections, and the server then stops those replies.
   useEffect(() => {
@@ -79,6 +94,7 @@ export function useChat() {
   }, [elsewhere, selected, loadThread]);
 
   function open(id: string | null) {
+    setFresh(({ count }) => ({ count: count + 1, id: null }));
     setSelected(id);
     if (id !== null && !live.has(id)) void loadThread(id);
   }
@@ -94,6 +110,28 @@ export function useChat() {
     if (request) openRequested(request.target);
   }, [request]);
 
+  async function create(): Promise<string> {
+    const { id, settings: copied } = await createConversation();
+    setThreads((all) => ({ ...all, [id]: [] }));
+    setSettings((all) => ({ ...all, [id]: copied }));
+    setFresh((old) => ({ ...old, id }));
+    // Unless the user has opened another conversation in the meantime.
+    setSelected((current) => current ?? id);
+    return id;
+  }
+
+  /** A new conversation is created for its settings, if it has no message yet. */
+  async function saveSettings(changed: ChatSettings) {
+    const id = selected ?? (await create());
+    const saved = await putSettings(id, changed);
+    setSettings((all) => ({ ...all, [id]: saved }));
+    if (selected === null) void loadList();
+  }
+
+  async function saveDefaults(changed: ChatSettings) {
+    setDefaults(await putDefaultSettings(changed));
+  }
+
   /** Resolves once the server has the message, or with the reason why it does not. */
   async function send(text: string): Promise<SendProblem | null> {
     let id = selected;
@@ -108,11 +146,7 @@ export function useChat() {
 
     try {
       if (id === null) {
-        id = (await createConversation()).id;
-        const created = id;
-        setThreads((all) => ({ ...all, [created]: [] }));
-        // Unless the user has opened another conversation in the meantime.
-        setSelected((current) => current ?? created);
+        id = await create();
       }
       const answered = id;
       const events = sendMessage(answered, text, connection.signal);
@@ -166,8 +200,14 @@ export function useChat() {
     listFailed,
     loadList,
     selected,
+    pageKey: selected === fresh.id ? `new ${String(fresh.count)}` : (selected ?? ""),
     open,
     messages,
+    /** Of the open conversation, or of the one that would start now. `null` until loaded. */
+    settings: selected === null ? defaults : (settings[selected] ?? null),
+    loadDefaults,
+    saveSettings,
+    saveDefaults,
     threadFailed: selected !== null && failedThread === selected,
     isLive: selected !== null && live.has(selected),
     elsewhere,

@@ -1,12 +1,13 @@
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from jimi_sdk import ModelErrorCode, ModelEvent, ModelFailed
 
 # The fixtures come from modules/conftest.py. They run the real app on jimi_test: `client` in
 # this process, `live` behind a real HTTP server, which is needed to see a reply arrive in parts.
@@ -117,7 +118,8 @@ def test_failed_reply_keeps_its_text(client: TestClient) -> None:
 def test_missing_key_is_reported(client: TestClient) -> None:
     client.put("/api/model", json={"type": "openai", "model": "any"})
     state = client.get(f"{URL}/model").json()
-    assert state == {"model": "any", "is_test": False, "problem": "missing_key"}
+    assert (state["model"], state["is_test"]) == ("any", False)
+    assert state["problem"] == "missing_key"
     id = create(client)
     assert send(client, id, "hello")[-1]["reply"]["error"] == "missing_key"
     assert read(client, id)["messages"][-1]["run"] is None  # no call was made
@@ -211,3 +213,121 @@ def test_each_reply_keeps_what_was_sent_for_it(client: TestClient) -> None:
     assert (
         client.get(f"{URL}/conversations/{create(client)}/replies/{last}/sent").status_code == 404
     )
+
+
+SETTINGS: dict[str, Any] = {
+    "system_prompt": "کوتاه جواب بده.",
+    "options": {"temperature": 0.2, "top_p": None, "max_tokens": 50, "stop": ["END"]},
+    "history_limit": 2,
+}
+EMPTY: dict[str, Any] = {
+    "system_prompt": None,
+    "options": {"temperature": None, "top_p": None, "max_tokens": None, "stop": []},
+    "history_limit": None,
+}
+
+
+def test_settings_belong_to_one_conversation(client: TestClient, live: httpx2.Client) -> None:
+    one, other = create(client), create(client)
+    url = f"{URL}/conversations/{one}/settings"
+    assert read(client, one)["settings"] == EMPTY
+    assert client.put(url, json=SETTINGS).json() == SETTINGS
+    assert read(live, one)["settings"] == SETTINGS  # another process, as after a restart
+    assert read(client, other)["settings"] == EMPTY
+    assert read(client, create(client))["settings"] == EMPTY
+
+    default = f"{URL}/default-settings"
+    assert client.get(default).json() == EMPTY
+    client.put(default, json=SETTINGS)
+    try:
+        started = create(live)
+        assert read(client, started)["settings"] == SETTINGS
+        assert read(client, other)["settings"] == EMPTY
+        client.put(default, json=EMPTY)
+        assert read(client, started)["settings"] == SETTINGS  # it has a copy of its own
+    finally:
+        client.put(default, json=EMPTY)
+    missing = f"{URL}/conversations/00000000-0000-0000-0000-000000000000/settings"
+    assert client.put(missing, json=EMPTY).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"system_prompt": "  "},
+        {"system_prompt": "a\x00b"},
+        {"history_limit": 0},
+        {"options": {"stop": ["\x00"]}},
+        {"options": {"top_p": 2}},
+        {"api_key": "x"},
+    ],
+)
+def test_impossible_settings_are_refused(client: TestClient, change: dict[str, Any]) -> None:
+    url = f"{URL}/conversations/{create(client)}/settings"
+    assert client.put(url, json=change).status_code == 422
+
+
+def test_history_limit(client: TestClient) -> None:
+    use_model(client, "normal")
+    id = create(client)
+    url = f"{URL}/conversations/{id}/settings"
+    for text in ("one", "two"):
+        send(client, id, text)
+    ids = [message["id"] for message in read(client, id)["messages"]]
+
+    def next_request(limit: int | None) -> dict[str, Any]:
+        settings = EMPTY | {"history_limit": limit}
+        client.put(url, json=settings)
+        body = {"conversation": id, "settings": settings}
+        return client.post(f"{URL}/preview", json=body).json()
+
+    assert next_request(None)["sent"] == ids
+    assert next_request(100)["sent"] == ids
+    assert next_request(3)["sent"] == ids[2:]
+    only_new = next_request(1)
+    assert only_new["sent"] == []
+    assert {left["reason"] for left in only_new["left_out"]} == {"limit"}
+
+    # The limit alone would start with a reply.
+    preview = next_request(2)
+    assert preview["sent"] == []
+    reasons = ["limit", "limit", "limit", "starts_with_reply"]
+    assert [left["reason"] for left in preview["left_out"]] == reasons
+    got = sent(client, id, send(client, id, "three")[-1]["reply"]["id"])
+    assert got["sent"] == [read(client, id)["messages"][4]["id"]]
+    assert got["left_out"] == preview["left_out"]
+
+
+def test_settings_reach_the_next_request(client: TestClient) -> None:
+    client.put("/api/model", json={"type": "google", "model": "any"})
+    id = create(client)
+    body = {"conversation": id, "settings": SETTINGS}
+    preview = client.post(f"{URL}/preview", json=body).json()
+    values = {field["meaning"]: field["value"] for field in preview["request"]["fields"]}
+    assert (values["temperature"], values["max_tokens"], values["stop"]) == (0.2, 50, ["END"])
+    assert [field["meaning"] for field in preview["request"]["not_sent"]] == ["top_p", "tools"]
+    assert preview["request"]["body"] is preview["problem"] is None
+
+    too_hot = {"options": {"temperature": 3}}
+    preview = client.post(f"{URL}/preview", json={"conversation": None, "settings": too_hot}).json()
+    assert (preview["problem"], preview["request"]) == ("option_not_accepted", None)
+    assert preview["refused_options"] == ["temperature"]
+
+    use_model(client, "normal")
+    client.put(f"{URL}/conversations/{id}/settings", json=SETTINGS)
+    reply = send(client, id, "hello")[-1]["reply"]
+    client.put(f"{URL}/conversations/{id}/settings", json=EMPTY)
+    # Later changes do not touch what was sent before.
+    assert sent(client, id, reply["id"])["system_prompt"] == SETTINGS["system_prompt"]
+
+
+def test_refused_setting_is_named(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def refuse(*args: object, **kwargs: object) -> AsyncIterator[ModelEvent]:
+        code = ModelErrorCode.OPTION_NOT_ACCEPTED
+        yield ModelFailed(code=code, message="no", options=("top_p",))
+
+    id = create(client)
+    monkeypatch.setattr("jimi_core.gateway.ModuleModels.stream", refuse)
+    reply = send(client, id, "hello")[-1]["reply"]
+    assert (reply["error"], reply["refused_options"]) == ("option_not_accepted", ["top_p"])
+    assert read(client, id)["messages"][-1]["refused_options"] == ["top_p"]

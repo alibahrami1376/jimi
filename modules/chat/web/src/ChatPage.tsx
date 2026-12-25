@@ -6,7 +6,7 @@ import { ID, stopAnswer } from "./api";
 import { Composer } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { MessageList } from "./MessageList";
-import { SentPanel } from "./SentPanel";
+import { SentPanel, type View } from "./SentPanel";
 import { ThreadHeader } from "./ThreadHeader";
 import { useChat } from "./useChat";
 import { useModel } from "./useModel";
@@ -17,16 +17,18 @@ export function ChatPage() {
   const chat = useChat();
   const model = useModel(page);
   const { selected, messages } = chat;
-  const [panel, setPanel] = useState<{ conversation: string; reply: number | null } | null>(null);
+  const [panel, setPanel] = useState<{ view: View; reply: number | null } | null>(null);
   const opener = useRef<Element | null>(null);
 
+  const openPanel = useCallback((view: View, reply: number | null) => {
+    opener.current = document.activeElement;
+    setPanel({ view, reply });
+  }, []);
   const showSent = useCallback(
-    (reply: number | null) => {
-      if (selected === null) return;
-      opener.current = document.activeElement;
-      setPanel({ conversation: selected, reply });
+    (reply: number) => {
+      openPanel("sent", reply);
     },
-    [selected],
+    [openPanel],
   );
 
   return (
@@ -50,7 +52,7 @@ export function ChatPage() {
             if (selected !== null) await chat.remove(selected);
           }}
           onShowSent={() => {
-            showSent(null);
+            openPanel(messages?.length ? "sent" : "settings", null);
           }}
         />
         {messages && messages.length > 0 ? (
@@ -86,6 +88,7 @@ export function ChatPage() {
         )}
         <Composer
           model={model}
+          historyLimit={chat.settings?.history_limit ?? null}
           answering={chat.isLive || chat.elsewhere}
           onSend={chat.send}
           onStop={() => {
@@ -94,15 +97,23 @@ export function ChatPage() {
           }}
         />
       </div>
-      {panel && panel.conversation === selected && messages && (
+      {panel && messages && (
         <SentPanel
-          key={`sent ${selected}`}
+          key={`panel ${chat.pageKey}`}
           conversation={selected}
           messages={messages}
+          model={model}
+          settings={chat.settings}
+          view={panel.view}
+          onView={(view) => {
+            setPanel({ ...panel, view });
+          }}
           replyId={panel.reply}
           onChoose={(reply) => {
-            setPanel({ conversation: selected, reply });
+            setPanel({ ...panel, reply });
           }}
+          onSave={chat.saveSettings}
+          onSaveDefaults={chat.saveDefaults}
           onClose={() => {
             setPanel(null);
             if (opener.current instanceof HTMLElement) opener.current.focus();

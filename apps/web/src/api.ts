@@ -70,6 +70,7 @@ export type ModelErrorCode =
   | "no_credit"
   | "too_long"
   | "rejected"
+  | "option_not_accepted"
   | "network"
   | "timeout"
   | "provider_error"

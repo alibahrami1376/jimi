@@ -11,6 +11,7 @@ import pytest
 from fastapi import APIRouter
 from jimi_sdk import (
     CancellationToken,
+    GenerationOptions,
     ModelCancelled,
     ModelCompleted,
     ModelDelta,
@@ -26,6 +27,7 @@ from jimi_sdk import (
     ModuleDatabase,
     ModuleManifest,
     RequestDetails,
+    RequestPreview,
     Run,
     RunReader,
     RunStatus,
@@ -40,6 +42,9 @@ REQUEST = ModelRequest(messages=(ModelMessage(role="user", content="hi"),))
 class FakeGateway:
     async def state(self) -> ModelState:
         return ModelState(model="fake", is_test=True)
+
+    async def preview(self, request: ModelRequest) -> RequestPreview:
+        return RequestPreview()
 
     async def stream(
         self, request: ModelRequest, *, cancellation: CancellationToken
@@ -184,3 +189,19 @@ async def test_reader_and_settings() -> None:
     await settings.delete("theme")
     await settings.delete("theme")
     assert await settings.get("theme") is None
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"temperature": -1},
+        {"temperature": float("nan")},
+        {"top_p": 1.1},
+        {"max_tokens": 0},
+        {"stop": [""]},
+        {"seed": 1},
+    ],
+)
+def test_impossible_options_are_refused(values: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        GenerationOptions.model_validate(values)

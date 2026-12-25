@@ -13,3 +13,7 @@ Date: 2026-12-25
 - **Tracing is off unless `JIMI_LANGSMITH_TRACING` is true**, so that `LANGSMITH_*` variables from another project cannot send conversations away.
 - **Provider libraries load on first use.** Together they took about 17 of 22 seconds of start time.
 - **The test model needs `JIMI_TEST_MODEL=true`** and is labelled wherever it is used.
+- **An option that is not set is not sent.** The libraries set a temperature for some models by themselves, so they are told not to. Anthropic requires `max_tokens`, so there the library's value goes out.
+- **No option is dropped in silence.** The body is compared with what was asked for just before it leaves. If the library left something out, the request is stopped and the option is named.
+- **There is no list of which model accepts what**, because it would soon be out of date. Only the limits in the providers' API references are checked first. A refusal by the provider names the option when its error does.
+- **A preview is a real request that is stopped before it leaves.** So it shows exactly what would go out. Its address leads nowhere, in case the stop ever fails.

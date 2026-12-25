@@ -10,10 +10,18 @@ from contextvars import ContextVar
 from typing import NamedTuple
 
 import httpx2
-from jimi_sdk import ModelMessage, RequestDetails, RequestField, Run, RunRequest
+from jimi_sdk import (
+    GenerationOptions,
+    ModelMessage,
+    OptionName,
+    RequestDetails,
+    RequestField,
+    RunRequest,
+)
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from jimi_core.connections import Connection
+from jimi_core.options import chosen
 
 logger = logging.getLogger(__name__)
 
@@ -25,23 +33,40 @@ class Sent(NamedTuple):
     content: bytes
 
 
-# The list of the call that is being made in this context. Clients may be shared between calls.
-_sent: ContextVar[list[Sent] | None] = ContextVar("sent", default=None)
+class NotSentError(Exception):
+    """Stops a request before it leaves."""
+
+
+class Watch:
+    """Collects what one call sends, and lets nothing through that is not as it was asked for."""
+
+    def __init__(self, options: GenerationOptions, *, offline: bool = False) -> None:
+        self.sent: list[Sent] = []
+        self.lost: tuple[OptionName, ...] = ()
+        """Options that are missing or different in the body, because the library dropped them."""
+        self._options = options
+        self._offline = offline
+        _watch.set(self)
+
+    def see(self, sent: Sent) -> None:
+        self.lost = _lost(sent, self._options)
+        if self.lost:
+            raise NotSentError("The library did not pass on every option.")
+        self.sent.append(sent)
+        if self._offline:
+            raise NotSentError("This was only a preview.")
+
+
+# The call that is being made in this context. Clients may be shared between calls.
+_watch: ContextVar[Watch | None] = ContextVar("watch", default=None)
 
 
 async def on_request(request: httpx2.Request) -> None:
     """Give this to ``build_model``. The HTTP client calls it with each finished request."""
-    sent = _sent.get()
-    if sent is not None:
+    watch = _watch.get()
+    if watch is not None:
         # Only the path: a query or a header could hold a key.
-        sent.append(Sent(request.url.path, request.content))
-
-
-def watch() -> list[Sent]:
-    """Collect what is sent from now on in the current context."""
-    sent: list[Sent] = []
-    _sent.set(sent)
-    return sent
+        watch.see(Sent(request.url.path, request.content))
 
 
 # Everything that can hold text of a conversation, in any of the formats below.
@@ -171,6 +196,26 @@ def _format(path: str) -> Format | None:
     return next((format for format in FORMATS if path.endswith(format.end_of_path)), None)
 
 
+def _read(content: bytes) -> Body | None:
+    try:
+        return TypeAdapter[Body](Body).validate_json(content)
+    except ValidationError:
+        return None
+
+
+def _lost(sent: Sent, options: GenerationOptions) -> tuple[OptionName, ...]:
+    format = _format(sent.path)
+    body = _read(sent.content)
+    if format is None or body is None:
+        return ()
+    there = dict(_flatten(body))
+    return tuple(
+        name
+        for name, value in chosen(options).items()
+        if there.get(format.names.get(name, "")) != value
+    )
+
+
 def record(
     sent: Sequence[Sent], connection: Connection, messages: Sequence[ModelMessage]
 ) -> RunRequest | None:
@@ -179,10 +224,7 @@ def record(
         return None
     path, content = sent[-1]
     format = _format(path)
-    try:
-        body = TypeAdapter[Body](Body).validate_json(content)
-    except ValidationError:
-        body = None
+    body = _read(content)
     if format is None or body is None:
         # Without knowing the format, nobody can say which of its fields hold text.
         logger.error("A request of type %s has an unknown format", connection.type)
@@ -202,8 +244,7 @@ def _flatten(fields: Mapping[str, JsonValue], start: str = "") -> Iterator[tuple
             yield start + name, value
 
 
-def describe(run: Run, messages: Sequence[ModelMessage]) -> RequestDetails | None:
-    request = run.request
+def describe(request: RunRequest | None, messages: Sequence[ModelMessage]) -> RequestDetails | None:
     format = _format(request.path) if request else None
     if request is None or format is None:
         return None

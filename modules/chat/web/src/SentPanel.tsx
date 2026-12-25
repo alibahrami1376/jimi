@@ -1,67 +1,18 @@
-import { Alert, Badge, Button, Spinner } from "@jimi/ui";
+import { Alert, Badge, Button, cn, Spinner } from "@jimi/ui";
 import { useModuleText } from "@jimi/web-sdk";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { getSent, ID, type Message, type RequestField, type Sent } from "./api";
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="grid gap-item">
-      <h3 className="font-semibold">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
-/** One line that opens to show the whole text. Closed lines hold little, so many are cheap. */
-function TextItem({ label, note, children }: { label: string; note?: string; children: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <details
-      className="rounded-md border border-border [contain-intrinsic-size:auto_2.25rem] [content-visibility:auto]"
-      onToggle={({ currentTarget }) => {
-        setOpen(currentTarget.open);
-      }}
-    >
-      <summary className="cursor-pointer truncate rounded-md px-3 py-1.5 -outline-offset-2 hover:bg-muted">
-        <bdi className="font-medium">{label}</bdi>{" "}
-        {!open && <bdi className="text-muted-foreground">{children.slice(0, 120)}</bdi>}
-      </summary>
-      {open && (
-        <div className="grid gap-2 border-t px-3 py-2">
-          {note && <p className="text-caption text-muted-foreground">{note}</p>}
-          <p className="wrap-anywhere whitespace-pre-wrap [unicode-bidi:plaintext]">{children}</p>
-        </div>
-      )}
-    </details>
-  );
-}
-
-function FieldList({ fields, sent }: { fields: RequestField[]; sent: boolean }) {
-  const text = useModuleText(ID);
-  return (
-    <dl className="grid gap-2">
-      {fields.map(({ name, meaning, value }) => (
-        <div key={name} className="rounded-md border border-border px-3 py-2">
-          <dt className="flex flex-wrap items-baseline justify-between gap-x-4">
-            <code dir="ltr" className="wrap-anywhere">
-              {name}
-            </code>
-            {sent && (
-              <code dir="ltr" className="font-semibold wrap-anywhere">
-                {JSON.stringify(value)}
-              </code>
-            )}
-          </dt>
-          <dd className="text-caption text-muted-foreground">
-            {text(`field.${meaning ?? "unknown"}`)}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+import {
+  getSent,
+  ID,
+  type ChatSettings,
+  type Message,
+  type ModelState,
+  type Sent,
+} from "./api";
+import { FieldList, LeftOutList, Section, TextItem } from "./parts";
+import { SettingsForm } from "./SettingsForm";
 
 function RequestJson({ body }: { body: unknown }) {
   const text = useModuleText(ID);
@@ -161,18 +112,7 @@ function Details({ sent, reply, messages }: { sent: Sent; reply: Message; messag
             );
           })}
         </ol>
-        {sent.left_out.length > 0 && (
-          <div>
-            <h4 className="font-medium">{text("sent.leftOut")}</h4>
-            <ul className="list-disc ps-5 text-muted-foreground">
-              {sent.left_out.map(({ id, reason }) => (
-                <li key={id}>
-                  {text("sent.item", label(id))}: {text(`sent.reason.${reason}`)}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        <LeftOutList items={sent.left_out} messages={messages} />
       </Section>
 
       <Section title={text("sent.fields")}>
@@ -207,13 +147,13 @@ function Details({ sent, reply, messages }: { sent: Sent; reply: Message; messag
 }
 
 /** Reads again when the reply ends, because it then has more to show. */
-function useSent(conversation: string, reply: number | undefined, answering: boolean) {
+function useSent(conversation: string | null, reply: number | undefined, answering: boolean) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ key: string; sent: Sent | null } | null>(null);
-  const key = `${conversation} ${String(reply)} ${String(answering)} ${String(attempt)}`;
+  const key = `${conversation ?? ""} ${String(reply)} ${String(answering)} ${String(attempt)}`;
 
   useEffect(() => {
-    if (reply === undefined) return;
+    if (conversation === null || reply === undefined) return;
     getSent(conversation, reply).then(
       (sent) => {
         setResult({ key, sent });
@@ -234,22 +174,44 @@ function useSent(conversation: string, reply: number | undefined, answering: boo
   };
 }
 
+export type View = "sent" | "settings";
+
 interface SentPanelProps {
-  conversation: string;
+  /** `null` for one that has not started. */
+  conversation: string | null;
   messages: Message[];
+  model: ModelState | null;
+  settings: ChatSettings | null;
+  view: View;
+  onView: (view: View) => void;
   /** `null` follows the latest reply. */
   replyId: number | null;
   onChoose: (reply: number | null) => void;
+  onSave: (settings: ChatSettings) => Promise<void>;
+  onSaveDefaults: (settings: ChatSettings) => Promise<void>;
   onClose: () => void;
 }
 
-/** Shows what went out to the model for one reply. */
-export function SentPanel({ conversation, messages, replyId, onChoose, onClose }: SentPanelProps) {
+/** Shows what went out to the model for one reply, and sets what goes out next. */
+export function SentPanel({
+  conversation,
+  messages,
+  model,
+  settings,
+  view,
+  onView,
+  replyId,
+  onChoose,
+  onSave,
+  onSaveDefaults,
+  onClose,
+}: SentPanelProps) {
   const text = useModuleText(ID);
   const heading = useRef<HTMLHeadingElement>(null);
 
   const replies = messages.filter(({ role }) => role === "assistant");
-  const at = replyId === null ? replies.length - 1 : replies.findIndex(({ id }) => id === replyId);
+  const chosen = replies.findIndex(({ id }) => id === replyId);
+  const at = chosen === -1 ? replies.length - 1 : chosen;
   const reply = replies[at];
   const { loaded, sent, retry } = useSent(conversation, reply?.id, reply?.state === "answering");
 
@@ -291,7 +253,44 @@ export function SentPanel({ conversation, messages, replyId, onChoose, onClose }
           <X aria-hidden className="size-4" />
         </Button>
       </header>
-      <div className="grid min-h-0 flex-1 content-start gap-section overflow-y-auto p-section">
+      <div role="group" aria-label={text("sent.view")} className="flex gap-2 border-b px-section py-2">
+        {(["sent", "settings"] as const).map((one) => (
+          <Button
+            key={one}
+            size="sm"
+            variant={view === one ? "primary" : "ghost"}
+            aria-pressed={view === one}
+            onClick={() => {
+              onView(one);
+            }}
+          >
+            {text(`sent.view.${one}`)}
+          </Button>
+        ))}
+      </div>
+      {/* Hidden and not removed, so that a look at a reply does not lose unsaved changes. */}
+      <div hidden={view !== "settings"} className="min-h-0 flex-1 overflow-y-auto p-section">
+        {settings ? (
+          <SettingsForm
+            conversation={conversation}
+            messages={messages}
+            model={model}
+            saved={settings}
+            shown={view === "settings"}
+            onSave={onSave}
+            onSaveDefaults={onSaveDefaults}
+          />
+        ) : (
+          <Spinner label={text("loading")} />
+        )}
+      </div>
+      <div
+        hidden={view !== "sent"}
+        className={cn(
+          "min-h-0 flex-1 content-start gap-section overflow-y-auto p-section",
+          view === "sent" && "grid",
+        )}
+      >
         {reply && (
           <div className="flex items-center gap-2">
             <p className="flex-1">

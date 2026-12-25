@@ -17,6 +17,7 @@ from jimi_sdk import (
     ModelFailed,
     ModelRequest,
     ModelState,
+    RequestPreview,
     RunStatus,
 )
 from langchain_core.language_models import BaseChatModel
@@ -41,8 +42,9 @@ from jimi_core.config import Settings
 from jimi_core.connections import Connection, ConnectionType, build_model, key_for
 from jimi_core.database import DatabaseUnavailableError, core_transaction
 from jimi_core.model_choice import ModelChoice, combine, read_environment
-from jimi_core.model_errors import classify, failed, http_status
-from jimi_core.requests import Sent, on_request, record, watch
+from jimi_core.model_errors import classify, error_text, failed, http_status
+from jimi_core.options import RULES, arguments, beyond_limits, named_in
+from jimi_core.requests import Watch, describe, on_request, record
 from jimi_core.runs import RunRecorder
 
 logger = logging.getLogger(__name__)
@@ -71,11 +73,24 @@ def _input_tokens(usage: UsageMetadata | None) -> int | None:
     return (usage["input_tokens"] or None) if usage else None
 
 
+def _stream(
+    model: BaseChatModel, type: ConnectionType, request: ModelRequest
+) -> AsyncGenerator[AIMessageChunk]:
+    messages: list[BaseMessage] = [MESSAGE_TYPES[m.role](m.content) for m in request.messages]
+    # Given with the call and not to the model, where some libraries drop values without a word.
+    options = arguments(type, request.options)
+    return cast("AsyncGenerator[AIMessageChunk]", model.astream(messages, **options))
+
+
 async def _receive(
-    model: BaseChatModel, request: ModelRequest, cancellation: CancellationToken, *, tracing: bool
+    model: BaseChatModel,
+    type: ConnectionType,
+    request: ModelRequest,
+    cancellation: CancellationToken,
+    *,
+    tracing: bool,
 ) -> AsyncGenerator[AIMessageChunk | None]:
     """Yield the model's chunks. ``None`` means the caller asked to stop."""
-    messages: list[BaseMessage] = [MESSAGE_TYPES[m.role](m.content) for m in request.messages]
     done = object()
     queue: asyncio.Queue[object] = asyncio.Queue()
 
@@ -84,7 +99,7 @@ async def _receive(
             # Passed explicitly, so a LANGSMITH_* variable set for another project cannot turn
             # tracing on here.
             with tracing_context(enabled=tracing):
-                chunks = cast("AsyncGenerator[AIMessageChunk]", model.astream(messages))
+                chunks = _stream(model, type, request)
                 async with aclosing(chunks):
                     async for chunk in chunks:
                         queue.put_nowait(chunk)
@@ -174,15 +189,45 @@ class ModelService:
             return ModelErrorCode.MISSING_KEY
         return None
 
-    def _explain(self, code: ModelErrorCode, connection: Connection) -> ModelErrorCode:
+    def _explain(
+        self, error: Exception, connection: Connection, request: ModelRequest, watch: Watch
+    ) -> ModelFailed:
+        if watch.lost:
+            return failed(ModelErrorCode.OPTION_NOT_ACCEPTED, watch.lost)
+        code = classify(error)
+        # A library may also refuse an option by itself, before anything is sent.
+        if code is ModelErrorCode.REJECTED or not watch.sent:
+            named = named_in(error_text(error), request.options)
+            if named:
+                return failed(ModelErrorCode.OPTION_NOT_ACCEPTED, named)
         only_openai_key = (
             connection.type is ConnectionType.OPENAI_COMPATIBLE
             and not self._settings.openai_compatible_api_key
             and self._settings.openai_api_key
         )
         if code is ModelErrorCode.WRONG_KEY and only_openai_key:
-            return ModelErrorCode.OPENAI_KEY_NOT_USED
-        return code
+            return failed(ModelErrorCode.OPENAI_KEY_NOT_USED)
+        return failed(code)
+
+    async def preview(self, connection: Connection | None, request: ModelRequest) -> RequestPreview:
+        if connection is None or connection.type is ConnectionType.TEST:
+            return RequestPreview()
+        refused = beyond_limits(connection.type, request.options)
+        if refused:
+            return RequestPreview(problem=failed(ModelErrorCode.OPTION_NOT_ACCEPTED, refused))
+        watch = Watch(request.options, offline=True)
+        try:
+            model = await asyncio.to_thread(build_model, connection, None, on_request, offline=True)
+            with tracing_context(enabled=False):
+                async with aclosing(_stream(model, connection.type, request)) as chunks:
+                    async for _ in chunks:
+                        break
+        except Exception as error:
+            if not watch.sent:
+                problem = self._explain(error, connection, request, watch)
+                return RequestPreview(problem=problem)
+        asked = record(watch.sent, connection, request.messages)
+        return RequestPreview(details=describe(asked, request.messages))
 
     async def stream(
         self,
@@ -194,6 +239,10 @@ class ModelService:
         problem = self.problem(connection)
         if connection is None or problem:
             yield failed(problem or ModelErrorCode.NOT_CONFIGURED)
+            return
+        refused = beyond_limits(connection.type, request.options)
+        if refused:
+            yield failed(ModelErrorCode.OPTION_NOT_ACCEPTED, refused)
             return
         try:
             await self.runs.start(request.run_id, module_id, connection)
@@ -211,16 +260,17 @@ class ModelService:
 
         # What the run becomes if the caller walks away in the middle.
         end: ModelCompleted | ModelFailed | ModelCancelled = ModelCancelled()
-        sent: list[Sent] = []
+        watch = Watch(request.options)
         try:
             key = key_for(connection.type, self._settings)
             secret = key.value if key else None
             model = await asyncio.to_thread(build_model, connection, secret, on_request)
-            sent = watch()
             started = time.monotonic()  # loading a library is not the provider's time
             tracing = self._settings.jimi_langsmith_tracing
             stopped = False
-            async with aclosing(_receive(model, request, cancellation, tracing=tracing)) as chunks:
+            async with aclosing(
+                _receive(model, connection.type, request, cancellation, tracing=tracing)
+            ) as chunks:
                 async for chunk in chunks:
                     if chunk is None:
                         stopped = True
@@ -239,7 +289,7 @@ class ModelService:
                     output_tokens=usage["output_tokens"] if usage else None,
                 )
         except Exception as error:
-            end = failed(self._explain(classify(error), connection))
+            end = self._explain(error, connection, request, watch)
             # The error's text may quote the key or the conversation, so it is left out.
             logger.warning(
                 "Run %s failed: %s (%s, status %s)",
@@ -249,7 +299,7 @@ class ModelService:
                 http_status(error),
             )
         finally:
-            asked = record(sent, connection, request.messages)
+            asked = record(watch.sent, connection, request.messages)
             # Shielded: the record must be closed even while the caller is being cancelled.
             await asyncio.shield(
                 self.runs.finish(
@@ -282,8 +332,12 @@ class ModuleModels:
                 "model": connection.model if connection else None,
                 "is_test": connection is not None and connection.type is ConnectionType.TEST,
                 "problem": problem,
+                "options": RULES[connection.type] if connection else (),
             }
         )
+
+    async def preview(self, request: ModelRequest) -> RequestPreview:
+        return await self._service.preview(await self._service.get_connection(), request)
 
     async def stream(
         self, request: ModelRequest, *, cancellation: CancellationToken

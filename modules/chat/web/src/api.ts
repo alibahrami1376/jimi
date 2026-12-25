@@ -39,14 +39,46 @@ export interface Sent {
   system_prompt: string | null;
   /** Ids of messages. */
   sent: number[];
-  left_out: { id: number; reason: "no_text" }[];
-  request: {
-    path: string;
-    fields: RequestField[];
-    not_sent: RequestField[];
-    /** `null` if it cannot be rebuilt exactly. */
-    body: unknown;
-  } | null;
+  left_out: LeftOut[];
+  request: RequestDetails | null;
+}
+
+export interface LeftOut {
+  id: number;
+  reason: "no_text" | "limit" | "starts_with_reply";
+}
+
+export interface RequestDetails {
+  path: string;
+  fields: RequestField[];
+  not_sent: RequestField[];
+  /** `null` if it cannot be rebuilt exactly. */
+  body: unknown;
+}
+
+export type OptionName = "temperature" | "top_p" | "max_tokens" | "stop";
+
+/** Everything that is `null` or empty is not sent. */
+export interface ChatSettings {
+  system_prompt: string | null;
+  options: {
+    temperature: number | null;
+    top_p: number | null;
+    max_tokens: number | null;
+    stop: string[];
+  };
+  /** How many messages go out, with the new one. */
+  history_limit: number | null;
+}
+
+/** What the next message would send. */
+export interface NextRequest {
+  /** The earlier messages. The new one follows them. */
+  sent: number[];
+  left_out: LeftOut[];
+  request: RequestDetails | null;
+  problem: string | null;
+  refused_options: OptionName[];
 }
 
 export interface Message {
@@ -55,6 +87,8 @@ export interface Message {
   text: string;
   state: "complete" | "answering" | "stopped" | "failed" | "interrupted";
   error: string | null;
+  /** The settings that the error is about. */
+  refused_options?: OptionName[] | null;
   cut_short: boolean;
   /** `null` until the reply ends, and when no call was made. */
   run: Run | null;
@@ -64,6 +98,22 @@ export interface ModelState {
   model: string | null;
   is_test: boolean;
   problem: "not_configured" | "missing_key" | null;
+  /** The limits that the provider documents. */
+  options?: OptionRule[];
+}
+
+export interface OptionRule {
+  option: OptionName;
+  /** The provider's own name for it. */
+  name: string;
+  maximum: number | null;
+  max_items: number | null;
+  note: "always_sent" | "ignored_by_some" | null;
+}
+
+export interface Thread {
+  messages: Message[];
+  settings: ChatSettings;
 }
 
 export type AnswerEvent =
@@ -76,10 +126,20 @@ export const getModel = () => callModule<ModelState>(ID, "/model");
 export const listConversations = () => callModule<Conversation[]>(ID, "/conversations");
 
 export const createConversation = () =>
-  callModule<Conversation>(ID, "/conversations", { method: "POST" });
+  callModule<Conversation & Thread>(ID, "/conversations", { method: "POST" });
 
-export const getMessages = async (id: string) =>
-  (await callModule<{ messages: Message[] }>(ID, `/conversations/${id}`)).messages;
+export const getThread = (id: string) => callModule<Thread>(ID, `/conversations/${id}`);
+
+export const putSettings = (id: string, settings: ChatSettings) =>
+  callModule<ChatSettings>(ID, `/conversations/${id}/settings`, { method: "PUT", json: settings });
+
+export const getDefaultSettings = () => callModule<ChatSettings>(ID, "/default-settings");
+
+export const putDefaultSettings = (settings: ChatSettings) =>
+  callModule<ChatSettings>(ID, "/default-settings", { method: "PUT", json: settings });
+
+export const getPreview = (conversation: string | null, settings: ChatSettings) =>
+  callModule<NextRequest>(ID, "/preview", { method: "POST", json: { conversation, settings } });
 
 export const renameConversation = (id: string, title: string) =>
   callModule<Conversation>(ID, `/conversations/${id}`, { method: "PATCH", json: { title } });

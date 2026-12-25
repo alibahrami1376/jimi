@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import Literal, NamedTuple
 from uuid import UUID, uuid4
 
-from jimi_sdk import ModelErrorCode, ModuleDatabase, Run
+from jimi_sdk import ModelErrorCode, ModuleDatabase, OptionName, Run
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import (
     BigInteger,
@@ -13,6 +13,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Integer,
     MetaData,
     Table,
     Text,
@@ -23,7 +24,10 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+
+from jimi_module_chat.settings import ChatSettings
 
 TITLE_LENGTH = 60
 
@@ -34,6 +38,7 @@ conversations = Table(
     metadata,
     Column("id", Uuid, primary_key=True),
     Column("title", Text, nullable=False),
+    Column("settings", JSONB, nullable=False),
     Column("updated_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
 )
 
@@ -50,8 +55,21 @@ messages = Table(
     Column("run_id", Uuid),
     Column("sent_ids", ARRAY(BigInteger)),
     Column("system_prompt", Text),
+    Column("history_limit", Integer),
+    Column("refused_options", ARRAY(Text)),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
 )
+
+
+settings = Table(
+    "settings",
+    metadata,
+    Column("key", Text, primary_key=True),
+    Column("value", JSONB, nullable=False),
+)
+
+# The key of the settings that a new conversation starts with.
+NEW_CONVERSATION = "new_conversation"
 
 
 class MessageState(StrEnum):
@@ -69,6 +87,8 @@ class Message(BaseModel):
     text: str
     state: MessageState
     error: ModelErrorCode | None
+    refused_options: tuple[OptionName, ...] | None = None
+    """The settings that caused the error, if it was about them."""
     cut_short: bool
     """The model reached its longest answer and stopped there."""
     run_id: UUID | None
@@ -81,6 +101,7 @@ class SentRecord(NamedTuple):
     ids: Sequence[int] | None
     """The messages that went out for a reply. ``None`` if that was not recorded."""
     system_prompt: str | None
+    history_limit: int | None
 
 
 class Conversation(BaseModel):
@@ -107,10 +128,15 @@ class Store:
         return [Conversation.model_validate(dict(row)) for row in rows]
 
     async def create_conversation(self) -> Conversation:
-        statement = (
-            insert(conversations).values(id=uuid4(), title="").returning(*CONVERSATION_COLUMNS)
-        )
+        """Start one with a copy of the default settings."""
+        query = select(settings.c.value).where(settings.c.key == NEW_CONVERSATION)
         async with self._database.transaction() as connection:
+            value = await connection.scalar(query)
+            statement = (
+                insert(conversations)
+                .values(id=uuid4(), title="", settings=value or {})
+                .returning(*CONVERSATION_COLUMNS)
+            )
             row = (await connection.execute(statement)).mappings().one()
         return Conversation.model_validate(dict(row))
 
@@ -191,6 +217,7 @@ class Store:
                     text=reply.text,
                     state=reply.state,
                     error=reply.error,
+                    refused_options=reply.refused_options,
                     cut_short=reply.cut_short,
                 )
             )
@@ -200,11 +227,44 @@ class Store:
             await connection.execute(
                 update(messages)
                 .where(messages.c.id == reply_id)
-                .values(sent_ids=sent.ids, system_prompt=sent.system_prompt)
+                .values(
+                    sent_ids=sent.ids,
+                    system_prompt=sent.system_prompt,
+                    history_limit=sent.history_limit,
+                )
             )
 
     async def get_sent(self, reply_id: int) -> SentRecord:
-        query = select(messages.c.sent_ids, messages.c.system_prompt)
+        query = select(messages.c.sent_ids, messages.c.system_prompt, messages.c.history_limit)
         async with self._database.transaction() as connection:
             row = (await connection.execute(query.where(messages.c.id == reply_id))).one()
         return SentRecord(*row)
+
+    async def get_settings(self, conversation_id: UUID) -> ChatSettings | None:
+        query = select(conversations.c.settings).where(conversations.c.id == conversation_id)
+        async with self._database.transaction() as connection:
+            row = (await connection.execute(query)).first()
+        return ChatSettings.model_validate(row[0]) if row else None
+
+    async def save_settings(self, conversation_id: UUID, new: ChatSettings) -> bool:
+        statement = (
+            update(conversations)
+            .where(conversations.c.id == conversation_id)
+            .values(settings=new.model_dump(mode="json"))
+        )
+        async with self._database.transaction() as connection:
+            return (await connection.execute(statement)).rowcount > 0
+
+    async def get_default_settings(self) -> ChatSettings:
+        query = select(settings.c.value).where(settings.c.key == NEW_CONVERSATION)
+        async with self._database.transaction() as connection:
+            value = await connection.scalar(query)
+        return ChatSettings.model_validate(value or {})
+
+    async def save_default_settings(self, new: ChatSettings) -> None:
+        value = new.model_dump(mode="json")
+        statement = postgresql.insert(settings).values(key=NEW_CONVERSATION, value=value)
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                statement.on_conflict_do_update(index_elements=["key"], set_={"value": value})
+            )

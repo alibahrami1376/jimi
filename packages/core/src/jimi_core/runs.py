@@ -114,4 +114,4 @@ class ModuleRuns:
         return [Run.model_validate(dict(row)) for row in rows]
 
     def describe_request(self, run: Run, messages: Sequence[ModelMessage]) -> RequestDetails | None:
-        return describe(run, messages)
+        return describe(run.request, messages)
