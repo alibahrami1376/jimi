@@ -16,11 +16,12 @@ from jimi_sdk import (
     ModelGateway,
     ModelMessage,
     ModelRequest,
+    RunReader,
 )
 from pydantic import BaseModel
 
+from jimi_module_chat.runs import attach_runs
 from jimi_module_chat.store import Message, MessageState, Store
-from jimi_module_chat.usage import UsageReader
 
 logger = logging.getLogger(__name__)
 
@@ -62,9 +63,9 @@ class _Answer:
 
 
 class Answers:
-    def __init__(self, store: Store, models: ModelGateway, usage: UsageReader) -> None:
+    def __init__(self, store: Store, models: ModelGateway, runs: RunReader) -> None:
         self._store = store
-        self._usage = usage
+        self._runs = runs
         self._models = models
         self._active: dict[UUID, _Answer] = {}
 
@@ -157,7 +158,7 @@ class Answers:
                     yield ": still working\n\n"
                     continue
                 if isinstance(event, Ended):
-                    await self._usage.fill([event.reply])
+                    await attach_runs(self._runs, [event.reply])
                 yield f"data: {event.model_dump_json()}\n\n"
                 if isinstance(event, Ended):
                     return

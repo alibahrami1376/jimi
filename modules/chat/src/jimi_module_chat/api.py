@@ -3,12 +3,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from jimi_sdk import ModelGateway, ModelState
+from jimi_sdk import ModelGateway, ModelState, RunReader
 from pydantic import AfterValidator, BaseModel, StringConstraints
 
 from jimi_module_chat.answers import AlreadyAnsweringError, Answers
+from jimi_module_chat.runs import attach_runs
 from jimi_module_chat.store import Conversation, Message, MessageState, Store
-from jimi_module_chat.usage import UsageReader
 
 
 def _without_nul(value: str) -> str:
@@ -46,7 +46,7 @@ def _not_found() -> HTTPException:
 
 
 def create_router(
-    store: Store, answers: Answers, models: ModelGateway, usage: UsageReader
+    store: Store, answers: Answers, models: ModelGateway, runs: RunReader
 ) -> APIRouter:
     router = APIRouter()
 
@@ -73,7 +73,7 @@ def create_router(
         for message in messages:
             if message.state is MessageState.ANSWERING and not active:
                 message.state = MessageState.INTERRUPTED
-        await usage.fill(messages)
+        await attach_runs(runs, messages)
         return ConversationWithMessages(**conversation.model_dump(), messages=messages)
 
     @router.patch("/conversations/{id}")

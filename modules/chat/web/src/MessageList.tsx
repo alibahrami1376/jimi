@@ -2,8 +2,9 @@ import { Alert, Spinner } from "@jimi/ui";
 import { useModuleText } from "@jimi/web-sdk";
 import { memo, useLayoutEffect, useRef } from "react";
 
-import { ID, type Message, type Usage } from "./api";
+import { ID, type Message } from "./api";
 import { Markdown } from "./Markdown";
+import { RunLine } from "./RunLine";
 
 const NEAR_END_PX = 40;
 
@@ -24,26 +25,6 @@ function ReplyEnd({ reply, live }: { reply: Message; live: boolean }) {
           ? null
           : "emptyReply";
   return note && <p className="text-caption text-muted-foreground">{text(note)}</p>;
-}
-
-function UsageLine({ usage }: { usage: Usage }) {
-  const text = useModuleText(ID);
-  const tokens = (count: number | null) => ({
-    tokens: count?.toLocaleString("en") ?? text("usage.unknown"),
-  });
-  const { duration_ms: duration } = usage;
-  return (
-    <p className="flex flex-wrap gap-x-4 text-caption text-muted-foreground">
-      {/* Each part keeps its own order, also inside a right-to-left page. */}
-      <span dir="auto">
-        {duration === null
-          ? text("usage.timeUnknown")
-          : text("usage.time", { seconds: (duration / 1000).toFixed(1) })}
-      </span>
-      <span dir="auto">{text("usage.input", tokens(usage.input_tokens))}</span>
-      <span dir="auto">{text("usage.output", tokens(usage.output_tokens))}</span>
-    </p>
-  );
 }
 
 const MessageItem = memo(function MessageItem({
@@ -70,7 +51,7 @@ const MessageItem = memo(function MessageItem({
       <span className="sr-only">{text("model")}</span>
       <Markdown text={message.text} />
       <ReplyEnd reply={message} live={live} />
-      {message.usage && <UsageLine usage={message.usage} />}
+      {message.run && <RunLine run={message.run} />}
     </li>
   );
 });

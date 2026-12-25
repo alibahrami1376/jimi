@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import module from ".";
-import type { Message, ModelState } from "./api";
+import type { Message, ModelState, Run } from "./api";
 
 /** A small stand-in for the chat's API. The test decides when each part of a reply arrives. */
 class FakeApi {
@@ -88,7 +88,7 @@ const message = (values: Partial<Message>): Message => ({
   state: "complete",
   error: null,
   cut_short: false,
-  usage: null,
+  run: null,
   ...values,
 });
 
@@ -166,7 +166,19 @@ test("Shift+Enter, and Enter while composing, do not send", async () => {
 });
 
 test("Stop asks the server, and the text so far stays", async () => {
-  const usage = { duration_ms: 2345, input_tokens: 1234, output_tokens: null };
+  const run: Run = {
+    connection: "openai_compatible",
+    model: "some-model",
+    address: "http://127.0.0.1:11434/v1",
+    status: "cancelled",
+    error: null,
+    started_at: "2026-12-25T05:00:00Z",
+    duration_ms: 2345,
+    first_chunk_ms: 400,
+    input_tokens: 1234,
+    output_tokens: null,
+    finish_reason: null,
+  };
   await send("hello");
   act(() => {
     api.push({ type: "delta", text: "half" });
@@ -175,10 +187,19 @@ test("Stop asks the server, and the text so far stays", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(api.calls.at(-1)).toBe("POST /conversations/c1/stop");
   act(() => {
-    api.push({ type: "end", reply: message({ id: 2, text: "half", state: "stopped", usage }) });
+    api.push({ type: "end", reply: message({ id: 2, text: "half", state: "stopped", run }) });
   });
   await screen.findByText("Stopped.");
-  expect(screen.getByText("2.3 s")).toBeTruthy();
+  const details = screen.getByRole("group");
+  expect(details.hasAttribute("open")).toBe(false);
+  expect(within(details).getAllByText("2.3 s")).toHaveLength(2);
+  const value = (name: string) => within(details).getByText(name).nextSibling?.textContent;
+  expect(value("Address")).toBe("http://127.0.0.1:11434/v1");
+  expect(value("Status")).toBe("Stopped");
+  expect(value("Time to first text")).toBe("0.4 s");
+  expect(value("Output tokens")).toBe("Unknown");
+  expect(value("Finish reason")).toBe("Unknown");
+  expect(within(details).queryByText("Error")).toBeNull();
   expect(screen.getByText("Input tokens: 1,234")).toBeTruthy();
   expect(screen.getByText("Output tokens: unknown")).toBeTruthy();
   expect(screen.getByText("half")).toBeTruthy();

@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID, uuid4
 
-from jimi_sdk import ModelErrorCode, ModuleDatabase
+from jimi_sdk import ModelErrorCode, ModuleDatabase, Run
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import (
     BigInteger,
@@ -59,14 +59,6 @@ class MessageState(StrEnum):
     """Jimi stopped in the middle of the reply. Worked out when read, never stored."""
 
 
-class Usage(BaseModel):
-    """What one reply took. A part that nobody reported is ``None``, never an estimate."""
-
-    duration_ms: int | None
-    input_tokens: int | None
-    output_tokens: int | None
-
-
 class Message(BaseModel):
     id: int
     role: Literal["user", "assistant"]
@@ -77,8 +69,8 @@ class Message(BaseModel):
     """The model reached its longest answer and stopped there."""
     run_id: UUID | None
     created_at: AwareDatetime
-    usage: Usage | None = None
-    """Not stored here, but read from the run. ``None`` until the reply ends, or without a call."""
+    run: Run | None = None
+    """Not stored here, but read from the core. ``None`` until the reply ends, or without a call."""
 
 
 class Conversation(BaseModel):
@@ -88,7 +80,7 @@ class Conversation(BaseModel):
     updated_at: AwareDatetime
 
 
-MESSAGE_COLUMNS = [messages.c[name] for name in Message.model_fields if name != "usage"]
+MESSAGE_COLUMNS = [messages.c[name] for name in Message.model_fields if name != "run"]
 CONVERSATION_COLUMNS = [conversations.c[name] for name in Conversation.model_fields]
 
 

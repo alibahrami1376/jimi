@@ -8,11 +8,20 @@ export interface Conversation {
   title: string;
 }
 
-/** What a reply took. `null` is unknown. */
-export interface Usage {
+/** The record of the model call behind a reply. `null` is unknown. */
+export interface Run {
+  connection: string;
+  model: string;
+  /** Only for a custom address. */
+  address: string | null;
+  status: "completed" | "failed" | "cancelled" | "interrupted";
+  error: string | null;
+  started_at: string;
   duration_ms: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  first_chunk_ms: number | null;
+  finish_reason: string | null;
 }
 
 export interface Message {
@@ -23,7 +32,7 @@ export interface Message {
   error: string | null;
   cut_short: boolean;
   /** `null` until the reply ends, and when no call was made. */
-  usage: Usage | null;
+  run: Run | null;
 }
 
 export interface ModelState {
