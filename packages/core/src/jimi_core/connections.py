@@ -1,14 +1,19 @@
 """The kinds of model Jimi can connect to, and how each one is built."""
 
+import logging
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
-from typing import NamedTuple, Self
+from typing import Any, NamedTuple, Self
 from urllib.parse import urlsplit
 
+import httpx2
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from jimi_core.config import Settings
 from jimi_core.fake_model import TestModel
+
+logger = logging.getLogger(__name__)
 
 
 class ConnectionType(StrEnum):
@@ -75,8 +80,25 @@ ADDRESSES = {
 }
 
 
-def build_model(connection: Connection, key: SecretStr | None) -> BaseChatModel:
-    """Build the LangChain model. Makes no request.
+type RequestHook = Callable[[httpx2.Request], Awaitable[None]]
+
+
+def _add_hook(library_client: Any, hook: RequestHook) -> None:
+    """OpenAI's and Anthropic's clients offer no public way to keep their defaults and do this."""
+    try:
+        hooks = library_client._client.event_hooks["request"]
+    except AttributeError:
+        # The call matters more than its record.
+        logger.error("The library has changed, so requests are not recorded")
+        return
+    if hook not in hooks:  # the libraries may share one client between models
+        hooks.append(hook)
+
+
+def build_model(
+    connection: Connection, key: SecretStr | None, on_request: RequestHook
+) -> BaseChatModel:
+    """Build the LangChain model. Makes no request. ``on_request`` sees each one before it goes.
 
     There are no automatic retries: each run is one request, and the user decides on the next.
     Each library is imported only when it is needed, because the three together take many
@@ -86,7 +108,7 @@ def build_model(connection: Connection, key: SecretStr | None) -> BaseChatModel:
         case ConnectionType.OPENAI | ConnectionType.OPENAI_COMPATIBLE:
             from langchain_openai import ChatOpenAI
 
-            return ChatOpenAI(
+            openai = ChatOpenAI(
                 model=connection.model,
                 base_url=connection.address or ADDRESSES[ConnectionType.OPENAI],
                 # Never None, which would make the library look for OPENAI_API_KEY itself.
@@ -94,10 +116,12 @@ def build_model(connection: Connection, key: SecretStr | None) -> BaseChatModel:
                 max_retries=0,
                 stream_usage=True,
             )
+            _add_hook(openai.root_async_client, on_request)
+            return openai
         case ConnectionType.ANTHROPIC:
             from langchain_anthropic import ChatAnthropic
 
-            return ChatAnthropic(
+            anthropic = ChatAnthropic(
                 model_name=connection.model,
                 timeout=None,
                 stop=None,
@@ -105,6 +129,8 @@ def build_model(connection: Connection, key: SecretStr | None) -> BaseChatModel:
                 api_key=key or SecretStr("none"),
                 max_retries=0,
             )
+            _add_hook(anthropic._async_client, on_request)  # pyright: ignore[reportPrivateUsage]
+            return anthropic
         case ConnectionType.GOOGLE:
             from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -114,6 +140,7 @@ def build_model(connection: Connection, key: SecretStr | None) -> BaseChatModel:
                 api_key=key or SecretStr("none"),
                 max_retries=0,
                 vertexai=False,
+                client_args={"event_hooks": {"request": [on_request]}},
             )
         case ConnectionType.TEST:
             return TestModel(scenario=connection.model)

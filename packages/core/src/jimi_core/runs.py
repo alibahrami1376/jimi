@@ -2,16 +2,17 @@
 
 import asyncio
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
-from jimi_sdk import Run, RunStatus
+from jimi_sdk import ModelMessage, RequestDetails, Run, RunStatus
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from jimi_core.connections import Connection
 from jimi_core.database import DatabaseUnavailableError, core_transaction
+from jimi_core.requests import describe
 from jimi_core.tables import runs
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,12 @@ class RunRecorder:
                 )
             )
 
-    async def finish(self, run_id: UUID, status: RunStatus, **details: str | int | None) -> None:
+    async def finish(
+        self,
+        run_id: UUID,
+        status: RunStatus,
+        **details: str | int | Mapping[str, object] | None,
+    ) -> None:
         try:
             async with core_transaction(self._engine) as connection:
                 await connection.execute(
@@ -106,3 +112,6 @@ class ModuleRuns:
         async with core_transaction(self._engine) as connection:
             rows = (await connection.execute(query)).mappings().all()
         return [Run.model_validate(dict(row)) for row in rows]
+
+    def describe_request(self, run: Run, messages: Sequence[ModelMessage]) -> RequestDetails | None:
+        return describe(run, messages)

@@ -1,6 +1,6 @@
 import { Alert, Badge, Button, ConfirmDialog, TextField } from "@jimi/ui";
 import { useModuleText } from "@jimi/web-sdk";
-import { Pencil, Trash2 } from "lucide-react";
+import { FileSearch, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { ID, type Conversation, type ModelState } from "./api";
@@ -10,10 +10,17 @@ interface ThreadHeaderProps {
   model: ModelState | null;
   onRename: (title: string) => Promise<void>;
   onDelete: () => Promise<void>;
+  onShowSent: () => void;
 }
 
 /** Give it the conversation's id as `key`, so that nothing half-done moves to another one. */
-export function ThreadHeader({ conversation, model, onRename, onDelete }: ThreadHeaderProps) {
+export function ThreadHeader({
+  conversation,
+  model,
+  onRename,
+  onDelete,
+  onShowSent,
+}: ThreadHeaderProps) {
   const text = useModuleText(ID);
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -39,6 +46,15 @@ export function ThreadHeader({ conversation, model, onRename, onDelete }: Thread
         {model?.model && !model.is_test && <Badge dir="ltr">{model.model}</Badge>}
         {conversation && (
           <>
+            <Button
+              variant="ghost"
+              size="icon"
+              title={text("sent.title")}
+              aria-label={text("sent.title")}
+              onClick={onShowSent}
+            >
+              <FileSearch aria-hidden className="size-4" />
+            </Button>
             <Button
               variant="ghost"
               size="icon"

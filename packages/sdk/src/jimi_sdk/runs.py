@@ -1,9 +1,11 @@
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict, JsonValue
+
+from jimi_sdk.models import ModelMessage
 
 
 class RunStatus(StrEnum):
@@ -13,6 +15,34 @@ class RunStatus(StrEnum):
     CANCELLED = "cancelled"
     INTERRUPTED = "interrupted"
     """Jimi stopped before the run could end."""
+
+
+class RunRequest(BaseModel):
+    """The request as it left Jimi, without the messages, the system prompt and the headers."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    path: str
+    fields: dict[str, JsonValue]
+    can_rebuild: bool
+    """Whether these fields and the messages together make exactly the body that was sent."""
+
+
+class RequestField(BaseModel):
+    name: str
+    """In the provider's own words. A dot leads into a nested field."""
+    meaning: str | None
+    """The same word for every provider, for example ``max_tokens``. ``None`` if not known."""
+    value: JsonValue = None
+
+
+class RequestDetails(BaseModel):
+    path: str
+    fields: list[RequestField]
+    not_sent: list[RequestField]
+    """Common fields that the request did not have."""
+    body: dict[str, JsonValue] | None
+    """The whole body, with the messages. ``None`` if it cannot be rebuilt exactly."""
 
 
 class Run(BaseModel):
@@ -33,6 +63,8 @@ class Run(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     finish_reason: str | None = None
+    request: RunRequest | None = None
+    """``None`` when no request was sent or it was not recorded, and for the test model."""
 
 
 class RunReader(Protocol):
@@ -46,4 +78,11 @@ class RunReader(Protocol):
 
     async def list_recent(self, *, limit: int = 50) -> list[Run]:
         """Return runs, newest first."""
+        ...
+
+    def describe_request(self, run: Run, messages: Sequence[ModelMessage]) -> RequestDetails | None:
+        """Explain what the run sent. ``messages`` are the ones it was called with.
+
+        The core does not keep them, so a module that wants to show them keeps them itself.
+        """
         ...

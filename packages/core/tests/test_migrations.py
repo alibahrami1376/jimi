@@ -37,7 +37,7 @@ def test_migrates_an_empty_database(empty_url: URL) -> None:
     upgrade(empty_url)
     assert tables(empty_url) == CORE
     versions = asyncio.run(read(empty_url, "SELECT version_num FROM core.alembic_version"))
-    assert versions == [("0003",)]
+    assert versions == [("0004",)]
 
 
 def test_module_gets_its_own_schema(migrated_url: URL) -> None:

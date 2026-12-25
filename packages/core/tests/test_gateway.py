@@ -14,6 +14,7 @@ from jimi_core import gateway
 from jimi_core.connections import ADDRESSES, Connection, ConnectionType
 from jimi_core.database import create_engine
 from jimi_core.gateway import ModelService, ModuleModels
+from jimi_core.requests import Sent, record
 from jimi_core.runs import ModuleRuns
 from jimi_sdk import (
     CancellationToken,
@@ -108,7 +109,55 @@ async def test_each_provider_streams_with_its_own_key(
     assert (run.input_tokens, run.output_tokens, run.finish_reason) == (7, 2, "stop")
     assert run.duration_ms is not None
     assert run.first_chunk_ms is not None
-    assert "private words" not in run.model_dump_json()
+    for text in ("private words", "Be brief.", KEYS[type]):
+        assert text not in run.model_dump_json()
+
+    # What is shown is exactly what the provider received.
+    details = ModuleRuns(service._engine, "demo").describe_request(run, ask().messages)  # pyright: ignore[reportPrivateUsage]
+    assert details
+    assert details.body == body
+    assert details.path == path.split("?")[0]
+    assert "system" not in {field.meaning for field in details.not_sent}
+    assert None not in {field.meaning for field in details.fields}
+
+
+AWKWARD = (
+    ModelMessage(role="user", content="one"),
+    ModelMessage(role="user", content=" two\n"),
+    ModelMessage(role="assistant", content="three "),
+    ModelMessage(role="assistant", content="چهار"),
+    ModelMessage(role="user", content="five"),
+)
+
+
+@pytest.mark.parametrize("model", ["good", "codex-any"])
+@pytest.mark.parametrize("type", REAL_TYPES)
+async def test_awkward_history_is_shown_as_it_was_sent(
+    service: ModelService, provider: Provider, type: ConnectionType, model: str
+) -> None:
+    request = ModelRequest(messages=AWKWARD)
+    async for _ in service.stream(
+        "demo", connect(type, model, provider), request, CancellationToken()
+    ):
+        pass
+    runs = ModuleRuns(service._engine, "demo")  # pyright: ignore[reportPrivateUsage]
+    run = await runs.get(request.run_id)
+    assert run
+    details = runs.describe_request(run, AWKWARD)
+    assert details
+    assert details.body == provider.requests[0][2]
+    assert details.not_sent[0].meaning == "system"
+    assert not {field.name for field in details.fields} & {f.name for f in details.not_sent}
+
+
+async def test_unknown_formats_are_not_recorded() -> None:
+    connection = Connection(type=ConnectionType.OPENAI, model="any")
+    body = b'{"model": "any", "prompt": "private words"}'
+    assert record([Sent("/v1/other", body)], connection, AWKWARD) is None
+    assert record([Sent("/v1/messages", b"private words")], connection, AWKWARD) is None
+    changed = record([Sent("/v1/messages", b'{"messages": []}')], connection, AWKWARD)
+    assert changed
+    assert not changed.can_rebuild
 
 
 @pytest.mark.parametrize("type", REAL_TYPES)
@@ -175,11 +224,19 @@ async def test_stop_closes_the_connection(
     service: ModelService, provider: Provider, type: ConnectionType
 ) -> None:
     token = CancellationToken()
-    asyncio.get_running_loop().call_later(0.5, token.cancel)
+
+    async def stop_once_sent() -> None:
+        await asyncio.to_thread(provider.asked.wait, 30)  # loading a library can take a while
+        await asyncio.sleep(0.2)
+        token.cancel()
+
+    stopping = asyncio.create_task(stop_once_sent())
     events, run = await collect(service, connect(type, "endless", provider), token)
+    await stopping
     assert events[-1] == ModelCancelled()
     assert run
     assert run.status is RunStatus.CANCELLED
+    assert run.request  # also known for a reply that was stopped
     assert await asyncio.to_thread(provider.hung_up.wait, 3)
 
 
@@ -203,6 +260,7 @@ async def test_test_model_reports_no_tokens(service: ModelService) -> None:
     assert text.endswith("private words")
     assert run
     assert run.input_tokens is None
+    assert run.request is None  # nothing left this computer
 
     events, _ = await collect(service, Connection(type=ConnectionType.TEST, model="error"))
     assert isinstance(events[-1], ModelFailed)

@@ -30,9 +30,11 @@ function ReplyEnd({ reply, live }: { reply: Message; live: boolean }) {
 const MessageItem = memo(function MessageItem({
   message,
   live,
+  onShowSent,
 }: {
   message: Message;
   live: boolean;
+  onShowSent: (reply: number) => void;
 }) {
   const text = useModuleText(ID);
   if (message.role === "user") {
@@ -51,13 +53,29 @@ const MessageItem = memo(function MessageItem({
       <span className="sr-only">{text("model")}</span>
       <Markdown text={message.text} />
       <ReplyEnd reply={message} live={live} />
-      {message.run && <RunLine run={message.run} />}
+      {message.run && (
+        <RunLine
+          run={message.run}
+          onShowSent={() => {
+            onShowSent(message.id);
+          }}
+        />
+      )}
     </li>
   );
 });
 
 /** Follows the end of the conversation, unless the reader has scrolled up. */
-export function MessageList({ messages, live }: { messages: Message[]; live: boolean }) {
+export function MessageList({
+  messages,
+  live,
+  onShowSent,
+}: {
+  messages: Message[];
+  live: boolean;
+  /** Must stay the same function, or every message is drawn again with each piece of a reply. */
+  onShowSent: (reply: number) => void;
+}) {
   const text = useModuleText(ID);
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -88,7 +106,7 @@ export function MessageList({ messages, live }: { messages: Message[]; live: boo
         className="mx-auto grid max-w-3xl gap-section p-section"
       >
         {messages.map((message) => (
-          <MessageItem key={message.id} message={message} live={live} />
+          <MessageItem key={message.id} message={message} live={live} onShowSent={onShowSent} />
         ))}
       </ol>
     </div>

@@ -1,7 +1,7 @@
 """Small fakes that show each contract can be implemented and used as documented."""
 
 import asyncio
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +25,7 @@ from jimi_sdk import (
     ModuleContext,
     ModuleDatabase,
     ModuleManifest,
+    RequestDetails,
     Run,
     RunReader,
     RunStatus,
@@ -63,6 +64,9 @@ class Runs:
 
     async def list_recent(self, *, limit: int = 50) -> list[Run]:
         return self.runs[:limit]
+
+    def describe_request(self, run: Run, messages: Sequence[ModelMessage]) -> RequestDetails | None:
+        return None
 
 
 class Settings:

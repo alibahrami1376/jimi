@@ -24,6 +24,31 @@ export interface Run {
   finish_reason: string | null;
 }
 
+export interface RequestField {
+  /** In the provider's own words. */
+  name: string;
+  /** The same word for every provider. `null` if not known. */
+  meaning: string | null;
+  value: unknown;
+}
+
+/** What went out to get one reply. */
+export interface Sent {
+  /** False for a reply from before this was recorded. */
+  recorded: boolean;
+  system_prompt: string | null;
+  /** Ids of messages. */
+  sent: number[];
+  left_out: { id: number; reason: "no_text" }[];
+  request: {
+    path: string;
+    fields: RequestField[];
+    not_sent: RequestField[];
+    /** `null` if it cannot be rebuilt exactly. */
+    body: unknown;
+  } | null;
+}
+
 export interface Message {
   id: number;
   role: "user" | "assistant";
@@ -71,3 +96,6 @@ export const sendMessage = (id: string, text: string, signal: AbortSignal) =>
 
 export const stopAnswer = (id: string) =>
   callModule<undefined>(ID, `/conversations/${id}/stop`, { method: "POST" });
+
+export const getSent = (id: string, reply: number) =>
+  callModule<Sent>(ID, `/conversations/${id}/replies/${String(reply)}/sent`);

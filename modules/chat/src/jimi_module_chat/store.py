@@ -1,7 +1,8 @@
 """The chat's own tables, and everything that reads or writes them."""
 
+from collections.abc import Sequence
 from enum import StrEnum
-from typing import Literal
+from typing import Literal, NamedTuple
 from uuid import UUID, uuid4
 
 from jimi_sdk import ModelErrorCode, ModuleDatabase, Run
@@ -22,6 +23,7 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 
 TITLE_LENGTH = 60
 
@@ -46,6 +48,8 @@ messages = Table(
     Column("error", Text),
     Column("cut_short", Boolean, nullable=False),
     Column("run_id", Uuid),
+    Column("sent_ids", ARRAY(BigInteger)),
+    Column("system_prompt", Text),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
 )
 
@@ -71,6 +75,12 @@ class Message(BaseModel):
     created_at: AwareDatetime
     run: Run | None = None
     """Not stored here, but read from the core. ``None`` until the reply ends, or without a call."""
+
+
+class SentRecord(NamedTuple):
+    ids: Sequence[int] | None
+    """The messages that went out for a reply. ``None`` if that was not recorded."""
+    system_prompt: str | None
 
 
 class Conversation(BaseModel):
@@ -184,3 +194,17 @@ class Store:
                     cut_short=reply.cut_short,
                 )
             )
+
+    async def save_sent(self, reply_id: int, sent: SentRecord) -> None:
+        async with self._database.transaction() as connection:
+            await connection.execute(
+                update(messages)
+                .where(messages.c.id == reply_id)
+                .values(sent_ids=sent.ids, system_prompt=sent.system_prompt)
+            )
+
+    async def get_sent(self, reply_id: int) -> SentRecord:
+        query = select(messages.c.sent_ids, messages.c.system_prompt)
+        async with self._database.transaction() as connection:
+            row = (await connection.execute(query.where(messages.c.id == reply_id))).one()
+        return SentRecord(*row)

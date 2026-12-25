@@ -1,10 +1,11 @@
+import { Button } from "@jimi/ui";
 import { useModuleText } from "@jimi/web-sdk";
 import { ChevronRight } from "lucide-react";
 
 import { ID, type Run } from "./api";
 
 /** Time and tokens of a reply, in one line that opens to show everything about its run. */
-export function RunLine({ run }: { run: Run }) {
+export function RunLine({ run, onShowSent }: { run: Run; onShowSent: () => void }) {
   const text = useModuleText(ID);
   const time = (ms: number | null) =>
     ms === null ? null : text("run.seconds", { seconds: (ms / 1000).toFixed(1) });
@@ -62,6 +63,9 @@ export function RunLine({ run }: { run: Run }) {
           </div>
         ))}
       </dl>
+      <Button variant="outline" size="sm" className="mt-2" onClick={onShowSent}>
+        {text("sent.show")}
+      </Button>
     </details>
   );
 }

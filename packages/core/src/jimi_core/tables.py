@@ -43,5 +43,6 @@ runs = Table(
     Column("input_tokens", Integer),
     Column("output_tokens", Integer),
     Column("finish_reason", Text),
+    Column("request", JSONB(none_as_null=True)),
     Index("ix_runs_module_id_started_at", "module_id", "started_at"),
 )

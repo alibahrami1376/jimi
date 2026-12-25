@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import module from ".";
-import type { Message, ModelState, Run } from "./api";
+import type { Message, ModelState, Run, Sent } from "./api";
 
 /** A small stand-in for the chat's API. The test decides when each part of a reply arrives. */
 class FakeApi {
@@ -12,6 +12,7 @@ class FakeApi {
   threads = new Map<string, { title: string; messages: Message[] }>();
   calls: string[] = [];
   sendStatus = 200;
+  sent: Sent = { recorded: true, system_prompt: null, sent: [], left_out: [], request: null };
   aborted = false;
   private stream: ReadableStreamDefaultController<Uint8Array> | null = null;
 
@@ -37,6 +38,7 @@ class FakeApi {
       return Response.json(row(created));
     }
     if (!thread) return new Response("", { status: 404 });
+    if (action === "replies") return Response.json(this.sent);
     if (action === "stop") return new Response(null, { status: 204 });
     if (action === "messages") return this.send(thread, body.text ?? "", init);
     if (method === "DELETE") {
@@ -323,4 +325,68 @@ test("the Home card says when there is nothing, or when it cannot be loaded", as
   vi.stubGlobal("fetch", api.fetch);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await screen.findByText("Your conversations will appear here.");
+});
+
+test("What is sent shows the messages, the fields and the JSON of a reply", async () => {
+  const run = { connection: "openai_compatible", status: "completed" } as Run;
+  api.threads.set("a", {
+    title: "First",
+    messages: [
+      message({ id: 11, role: "user", text: "سلام" }),
+      message({ id: 12, text: "half an answer", state: "stopped", run }),
+      message({ id: 13, role: "user", text: "again" }),
+      message({ id: 14, state: "failed", error: "network", run }),
+      message({ id: 15, role: "user", text: "<b>last</b>" }),
+      message({ id: 16, text: "fine", run }),
+    ],
+  });
+  api.sent = {
+    recorded: true,
+    system_prompt: null,
+    sent: [11, 12, 13, 15],
+    left_out: [{ id: 14, reason: "no_text" }],
+    request: {
+      path: "/v1/chat/completions",
+      fields: [
+        { name: "stream", meaning: "stream", value: true },
+        { name: "odd", meaning: null, value: 1 },
+      ],
+      not_sent: [{ name: "temperature", meaning: "temperature", value: null }],
+      body: { stream: true, messages: [] },
+    },
+  };
+  const copy = vi.fn(() => Promise.resolve());
+  vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
+  render(<Page />);
+  fireEvent.click(await screen.findByRole("button", { name: "First" }));
+  await screen.findByText("fine");
+
+  const opener = screen.getByRole("button", { name: "What is sent" });
+  opener.focus();
+  fireEvent.click(opener);
+  const panel = within(await screen.findByRole("complementary", { name: "What is sent" }));
+  await panel.findByText("4 messages were sent, from message 1 to message 5.");
+  expect(panel.getByText("For the reply in message 6")).toBeTruthy();
+  expect(panel.getByText("2. Model (unfinished)")).toBeTruthy();
+  expect(panel.getByText("4. Model: it has no text")).toBeTruthy();
+  expect(panel.getByText("Added by the provider's library. Jimi has no description of it.")).toBeTruthy();
+  expect(panel.getByText("temperature").closest("section")?.textContent).toContain("Not sent");
+
+  const details = panel.getByText("Show the JSON").closest("details");
+  if (!details) throw new Error("no JSON");
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  fireEvent.click(await panel.findByRole("button", { name: "Copy" }));
+  await panel.findByText("Copied.");
+  expect(copy).toHaveBeenCalledWith(JSON.stringify(api.sent.request?.body, null, 2));
+
+  api.sent = { ...api.sent, recorded: false, request: null };
+  fireEvent.click(panel.getByRole("button", { name: "Previous reply" }));
+  await panel.findByText("For the reply in message 4");
+  await panel.findByText(/^Not recorded: this reply/);
+  await panel.findByText(/^Not recorded. The reply is older/);
+
+  fireEvent.keyDown(panel.getByRole("heading", { name: "What is sent" }), { key: "Escape" });
+  expect(screen.queryByRole("complementary")).toBeNull();
+  expect(document.activeElement).toBe(opener);
 });

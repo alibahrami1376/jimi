@@ -42,6 +42,7 @@ from jimi_core.connections import Connection, ConnectionType, build_model, key_f
 from jimi_core.database import DatabaseUnavailableError, core_transaction
 from jimi_core.model_choice import ModelChoice, combine, read_environment
 from jimi_core.model_errors import classify, failed, http_status
+from jimi_core.requests import Sent, on_request, record, watch
 from jimi_core.runs import RunRecorder
 
 logger = logging.getLogger(__name__)
@@ -210,10 +211,12 @@ class ModelService:
 
         # What the run becomes if the caller walks away in the middle.
         end: ModelCompleted | ModelFailed | ModelCancelled = ModelCancelled()
+        sent: list[Sent] = []
         try:
             key = key_for(connection.type, self._settings)
             secret = key.value if key else None
-            model = await asyncio.to_thread(build_model, connection, secret)
+            model = await asyncio.to_thread(build_model, connection, secret, on_request)
+            sent = watch()
             started = time.monotonic()  # loading a library is not the provider's time
             tracing = self._settings.jimi_langsmith_tracing
             stopped = False
@@ -246,6 +249,7 @@ class ModelService:
                 http_status(error),
             )
         finally:
+            asked = record(sent, connection, request.messages)
             # Shielded: the record must be closed even while the caller is being cancelled.
             await asyncio.shield(
                 self.runs.finish(
@@ -257,6 +261,7 @@ class ModelService:
                     input_tokens=_input_tokens(usage),
                     output_tokens=usage["output_tokens"] if usage else None,
                     finish_reason=finish_reason,
+                    request=asked.model_dump() if asked else None,
                 )
             )
         yield end

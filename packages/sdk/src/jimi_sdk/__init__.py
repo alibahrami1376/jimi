@@ -15,7 +15,14 @@ from jimi_sdk.models import (
     ModelState,
 )
 from jimi_sdk.module import Module, ModuleContext, ModuleDatabase
-from jimi_sdk.runs import Run, RunReader, RunStatus
+from jimi_sdk.runs import (
+    RequestDetails,
+    RequestField,
+    Run,
+    RunReader,
+    RunRequest,
+    RunStatus,
+)
 from jimi_sdk.settings import SettingsStore
 
 __all__ = [
@@ -35,8 +42,11 @@ __all__ = [
     "ModuleContext",
     "ModuleDatabase",
     "ModuleManifest",
+    "RequestDetails",
+    "RequestField",
     "Run",
     "RunReader",
+    "RunRequest",
     "RunStatus",
     "SettingsStore",
 ]

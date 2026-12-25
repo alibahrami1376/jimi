@@ -14,14 +14,14 @@ from jimi_sdk import (
     ModelErrorCode,
     ModelFailed,
     ModelGateway,
-    ModelMessage,
     ModelRequest,
     RunReader,
 )
 from pydantic import BaseModel
 
+from jimi_module_chat.history import choose, to_model
 from jimi_module_chat.runs import attach_runs
-from jimi_module_chat.store import Message, MessageState, Store
+from jimi_module_chat.store import Message, MessageState, SentRecord, Store
 
 logger = logging.getLogger(__name__)
 
@@ -90,15 +90,13 @@ class Answers:
                 return None
             message, reply = saved
             history = await self._store.list_messages(conversation_id)
+            chosen = choose(old for old in history if old.id < reply.id)
+            sent = SentRecord([old.id for old in chosen], system_prompt=None)
+            await self._store.save_sent(reply.id, sent)
         except BaseException:
             self._active.pop(conversation_id, None)
             raise
-        request = ModelRequest(
-            run_id=run_id,
-            messages=tuple(
-                ModelMessage(role=old.role, content=old.text) for old in history if old.text
-            ),
-        )
+        request = ModelRequest(run_id=run_id, messages=to_model(sent.system_prompt, chosen))
         answer.events.put_nowait(Started(message=message, reply=reply))
         answer.task = asyncio.create_task(self._write(conversation_id, answer, request, reply))
         return self._follow(answer)

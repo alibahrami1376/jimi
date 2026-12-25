@@ -183,3 +183,31 @@ def test_switched_off_chat_does_not_answer(client: TestClient) -> None:
     assert client.get("/api/health").json()["status"] == "ok"
     assert client.patch(URL, json={"enabled": True}).json()["state"] == "enabled"
     assert read(client, id)["messages"] == []
+
+
+def sent(client: Client, id: str, reply: int) -> dict[str, Any]:
+    return client.get(f"{URL}/conversations/{id}/replies/{reply}/sent").json()
+
+
+def test_each_reply_keeps_what_was_sent_for_it(client: TestClient) -> None:
+    id = create(client)
+    client.put("/api/model", json={"type": "openai", "model": "any"})
+    send(client, id, "one")  # the key is missing, so this reply has no text
+    use_model(client, "error")
+    send(client, id, "two")
+    use_model(client, "normal")
+    send(client, id, "three")
+
+    one, empty, two, partial, three, last = [m["id"] for m in read(client, id)["messages"]]
+    got = sent(client, id, last)
+    assert got["sent"] == [one, two, partial, three]
+    assert got["left_out"] == [{"id": empty, "reason": "no_text"}]
+    assert got["recorded"]
+    assert got["request"] is None  # the test model gets no request
+    assert sent(client, id, partial)["sent"] == [one, two]
+
+    url = f"{URL}/conversations/{id}/replies"
+    assert client.get(f"{url}/{one}/sent").status_code == 404
+    assert (
+        client.get(f"{URL}/conversations/{create(client)}/replies/{last}/sent").status_code == 404
+    )

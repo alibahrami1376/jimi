@@ -7,6 +7,7 @@ from jimi_sdk import ModelGateway, ModelState, RunReader
 from pydantic import AfterValidator, BaseModel, StringConstraints
 
 from jimi_module_chat.answers import AlreadyAnsweringError, Answers
+from jimi_module_chat.history import SentView, view
 from jimi_module_chat.runs import attach_runs
 from jimi_module_chat.store import Conversation, Message, MessageState, Store
 
@@ -75,6 +76,15 @@ def create_router(
                 message.state = MessageState.INTERRUPTED
         await attach_runs(runs, messages)
         return ConversationWithMessages(**conversation.model_dump(), messages=messages)
+
+    @router.get("/conversations/{id}/replies/{reply_id}/sent")
+    async def get_sent(id: UUID, reply_id: int) -> SentView:  # pyright: ignore[reportUnusedFunction]
+        messages = await store.list_messages(id)
+        reply = next((m for m in messages if m.id == reply_id and m.role == "assistant"), None)
+        if reply is None:
+            raise HTTPException(404, "There is no such reply.")
+        earlier = [message for message in messages if message.id < reply_id]
+        return await view(runs, reply, earlier, await store.get_sent(reply_id))
 
     @router.patch("/conversations/{id}")
     async def rename_conversation(id: UUID, change: Rename) -> Conversation:  # pyright: ignore[reportUnusedFunction]

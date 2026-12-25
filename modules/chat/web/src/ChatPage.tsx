@@ -1,11 +1,12 @@
 import { Alert, Button, EmptyState, Spinner } from "@jimi/ui";
 import { useModuleText } from "@jimi/web-sdk";
-import { useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { ID, stopAnswer } from "./api";
 import { Composer } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { MessageList } from "./MessageList";
+import { SentPanel } from "./SentPanel";
 import { ThreadHeader } from "./ThreadHeader";
 import { useChat } from "./useChat";
 import { useModel } from "./useModel";
@@ -16,9 +17,20 @@ export function ChatPage() {
   const chat = useChat();
   const model = useModel(page);
   const { selected, messages } = chat;
+  const [panel, setPanel] = useState<{ conversation: string; reply: number | null } | null>(null);
+  const opener = useRef<Element | null>(null);
+
+  const showSent = useCallback(
+    (reply: number | null) => {
+      if (selected === null) return;
+      opener.current = document.activeElement;
+      setPanel({ conversation: selected, reply });
+    },
+    [selected],
+  );
 
   return (
-    <div ref={page} className="flex h-full max-md:flex-col">
+    <div ref={page} className="relative flex h-full max-md:flex-col">
       <ConversationList
         conversations={chat.conversations}
         failed={chat.listFailed}
@@ -37,12 +49,16 @@ export function ChatPage() {
           onDelete={async () => {
             if (selected !== null) await chat.remove(selected);
           }}
+          onShowSent={() => {
+            showSent(null);
+          }}
         />
         {messages && messages.length > 0 ? (
           <MessageList
             key={`messages ${selected ?? ""}`}
             messages={messages}
             live={chat.isLive}
+            onShowSent={showSent}
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto p-section">
@@ -78,6 +94,21 @@ export function ChatPage() {
           }}
         />
       </div>
+      {panel && panel.conversation === selected && messages && (
+        <SentPanel
+          key={`sent ${selected}`}
+          conversation={selected}
+          messages={messages}
+          replyId={panel.reply}
+          onChoose={(reply) => {
+            setPanel({ conversation: selected, reply });
+          }}
+          onClose={() => {
+            setPanel(null);
+            if (opener.current instanceof HTMLElement) opener.current.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

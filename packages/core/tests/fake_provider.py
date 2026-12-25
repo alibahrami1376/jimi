@@ -28,6 +28,7 @@ class Provider:
     requests: list[tuple[str, dict[str, str], dict[str, Any]]] = field(
         default_factory=list[tuple[str, dict[str, str], dict[str, Any]]]
     )
+    asked: threading.Event = field(default_factory=threading.Event)
     hung_up: threading.Event = field(default_factory=threading.Event)
     """Set when a caller closed its connection in the middle of an answer."""
 
@@ -95,6 +96,7 @@ def fake_provider() -> Generator[Provider]:
             body = json.loads(self.rfile.read(int(self.headers["content-length"])))
             headers = {name.lower(): value for name, value in self.headers.items()}
             provider.requests.append((self.path, headers, body))
+            provider.asked.set()
             if "streamGenerateContent" in self.path:
                 model, events = self.path.split("models/")[1].split(":")[0], _google
             else:

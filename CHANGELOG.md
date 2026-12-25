@@ -9,6 +9,7 @@ The first version.
 - **Modules:** each one has its own page, API, database schema and tests in one folder. They are found automatically, can be switched off at once, and are created with `scripts/new_module.py`.
 - **Models:** OpenAI, Anthropic, Google Gemini, or any OpenAI-compatible address, chosen in Settings or `.env`. Keys stay in `.env`. A test model works without a key.
 - **Chat:** replies arrive as they are written and can be stopped. Conversations are kept, and can be renamed and deleted. Persian, English and code each get their own direction.
+- **What is sent:** for each reply, the messages, the request fields and the JSON that went to the provider, and the common fields that did not.
 - **Runs:** time, tokens, status and error of every model call, without its text.
 
 Known limits:
