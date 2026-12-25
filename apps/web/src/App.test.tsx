@@ -1,21 +1,41 @@
+import { useOpenPage, useOpenRequest } from "@jimi/web-sdk";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Puzzle } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import type { ModuleInfo } from "./api";
+import type { ModuleInfo, RecentRun } from "./api";
 import { App } from "./App";
 import { i18n } from "./i18n";
 
 // Stands in for the modules folder. The shell itself never names a module.
 vi.mock("./modules/loadWebModules", async (original) => {
   const real = await original<typeof import("./modules/loadWebModules")>();
-  const web = (id: string, page: () => React.ReactNode, route = `/${id}`) => () =>
-    Promise.resolve({ id, icon: Puzzle, route, page, messages: { en: {} } });
+  const web =
+    (id: string, page: () => React.ReactNode, route = `/${id}`, homeCard?: () => React.ReactNode) =>
+    () =>
+      Promise.resolve({ id, icon: Puzzle, route, page, homeCard, messages: { en: {} } });
+  const boom = () => {
+    throw new Error("boom");
+  };
+  function CardPage() {
+    return <p>asked for {useOpenRequest()?.target ?? "nothing"}</p>;
+  }
+  function OpenCard() {
+    const open = useOpenPage();
+    return (
+      <button
+        onClick={() => {
+          open("item 7");
+        }}
+      >
+        item 7
+      </button>
+    );
+  }
   const loaders = {
     "/modules/notes/web/": web("notes", () => <input aria-label="note" />),
-    "/modules/crash/web/": web("crash", () => {
-      throw new Error("boom");
-    }),
+    "/modules/crash/web/": web("crash", boom, "/crash", boom),
+    "/modules/cards/web/": web("cards", CardPage, "/cards", OpenCard),
     "/modules/broken/web/": () => Promise.reject(new Error("no code")),
     "/modules/greedy/web/": web("greedy", () => <p>greedy page</p>, "/settings"),
   };
@@ -24,6 +44,7 @@ vi.mock("./modules/loadWebModules", async (original) => {
 
 let modules: ModuleInfo[];
 let theme: string;
+let runs: RecentRun[];
 let apiIsDown: boolean;
 let systemIsDark: boolean;
 
@@ -35,6 +56,7 @@ function answer(url: string, init?: RequestInit): Response {
     if (init?.method === "PUT") theme = (body as { theme: string }).theme;
     return Response.json({ theme });
   }
+  if (url === "/api/runs") return Response.json(runs);
   if (url === "/api/model") return Response.json({ connection: {}, environment: {}, options: [] });
   if (init?.method === "PATCH") {
     const id = url.split("/").at(-1);
@@ -59,6 +81,7 @@ beforeEach(() => {
   document.documentElement.className = "";
   modules = [module("crash"), module("notes")];
   theme = "system";
+  runs = [];
   apiIsDown = false;
   systemIsDark = false;
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -68,6 +91,18 @@ beforeEach(() => {
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
   }));
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly onChange: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe() {
+        this.onChange([{ isIntersecting: true }]);
+      }
+      disconnect() {
+        // nothing to release
+      }
+    },
+  );
   Element.prototype.scrollIntoView = () => undefined;
 });
 
@@ -261,4 +296,60 @@ test("a theme that could not be saved is reported", async () => {
   apiIsDown = true;
   fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
   await screen.findByText(i18n.t("settings.saveFailed"));
+});
+
+test("a Home card opens its page, and a crash in another card stays there", async () => {
+  modules.push(module("cards"));
+  render(<App />);
+  await screen.findByText(i18n.t("crash.card", { name: "The crash" }));
+  fireEvent.click(screen.getByRole("button", { name: "item 7" }));
+  expect(activeTab().textContent).toBe("The cards");
+  expect(screen.getByText("asked for item 7")).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("tabpanel"));
+
+  await openFromSidebar("Modules");
+  fireEvent.click(screen.getByRole("switch", { name: "Use The cards" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("link", { name: "The cards" })).toBeNull();
+  });
+  await openFromSidebar("Home");
+  expect(screen.queryByRole("button", { name: "item 7" })).toBeNull();
+});
+
+test("Home lists recent runs, or says why there are none", async () => {
+  render(<App />);
+  await screen.findByText(i18n.t("runs.empty"));
+  cleanup();
+
+  const run: RecentRun = {
+    id: "1",
+    module_id: "notes",
+    model: "some-model",
+    status: "completed",
+    started_at: "2026-12-25T05:00:00Z",
+    duration_ms: 1234,
+    input_tokens: 1500,
+    output_tokens: null,
+  };
+  runs = [run, { ...run, id: "2", module_id: "core", status: "failed" }];
+  render(<App />);
+  const table = await screen.findByRole("table", { name: "Recent runs" });
+  const [, first, second] = within(table).getAllByRole("row");
+  if (!first || !second) throw new Error("rows are missing");
+  const cells = within(first).getAllByRole("cell");
+  expect(cells.slice(0, 6).map((cell) => cell.textContent)).toEqual([
+    "The notes",
+    "some-model",
+    "Completed",
+    "1.2 s",
+    "1,500",
+    "Unknown",
+  ]);
+  expect(second.textContent).toContain("Connection test");
+});
+
+test("runs that cannot be loaded are reported", async () => {
+  apiIsDown = true;
+  render(<App />);
+  await screen.findByText(i18n.t("runs.failed"));
 });

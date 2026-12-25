@@ -6,7 +6,7 @@ from importlib.metadata import EntryPoint
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from jimi_core import health, model_api, modules_api, settings_api
+from jimi_core import health, model_api, modules_api, runs_api, settings_api
 from jimi_core.config import Settings, load_settings
 from jimi_core.database import DatabaseUnavailableError, create_engine
 from jimi_core.gateway import ModelService
@@ -51,6 +51,7 @@ def create_app(
     app.include_router(settings_api.router)
     app.include_router(model_api.router)
     app.include_router(modules_api.router)
+    app.include_router(runs_api.router)
     for module in manager.modules:
         if module.app:
             app.mount(f"/api/modules/{module.id}", ModuleGate(manager, module.id, module.app))

@@ -1,6 +1,7 @@
 import { Alert, Button, Page } from "@jimi/ui";
+import { OpenRequestContext, type OpenRequest } from "@jimi/web-sdk";
 import { Blocks, House, Puzzle, Settings } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ModulePage } from "../modules/loadWebModules";
@@ -9,6 +10,7 @@ import { HomePage } from "../pages/HomePage";
 import { ModulesPage } from "../pages/ModulesPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { modulePageId, OpenAnyPageContext } from "./openPage";
 import type { ShellPage } from "./pages";
 import { Sidebar } from "./Sidebar";
 import { panelId, TabBar, tabId } from "./TabBar";
@@ -27,7 +29,7 @@ function usePages(modulePages: ModulePage[]): ShellPage[] {
     () => [
       { id: HOME, path: "/", label: t("home.title"), icon: House, Content: HomePage },
       ...modulePages.map(({ info, route, web }) => ({
-        id: `module:${info.id}`,
+        id: modulePageId(info.id),
         path: route,
         label: info.name,
         icon: web?.icon ?? Puzzle,
@@ -100,9 +102,26 @@ export function Shell({ modules }: { modules: Modules }) {
     };
   }, [pages]);
 
-  const open = (id: string) => {
+  /** What each page was last asked to show. */
+  const [requests, setRequests] = useState<Record<string, OpenRequest | null>>({});
+  const open = useCallback((id: string, target?: string) => {
+    setRequests((all) => ({ ...all, [id]: target === undefined ? null : { target } }));
     setTabs((current) => openTab(current, id));
-  };
+  }, []);
+
+  // A link inside a page disappears with its tab, so the focus moves on to the page it opened.
+  const moveFocus = useRef(false);
+  const openFromPage = useCallback(
+    (id: string, target?: string) => {
+      moveFocus.current = true;
+      open(id, target);
+    },
+    [open],
+  );
+  useEffect(() => {
+    if (moveFocus.current) document.getElementById(panelId(tabs.active))?.focus();
+    moveFocus.current = false;
+  }, [tabs.active]);
 
   return (
     <div className="flex h-dvh">
@@ -147,7 +166,11 @@ export function Shell({ modules }: { modules: Modules }) {
                 message={t("crash.page")}
                 wrap={(alert) => <Page title={label}>{alert}</Page>}
               >
-                <Content />
+                <OpenAnyPageContext value={openFromPage}>
+                  <OpenRequestContext value={requests[id] ?? null}>
+                    <Content />
+                  </OpenRequestContext>
+                </OpenAnyPageContext>
               </ErrorBoundary>
             </div>
           ))}

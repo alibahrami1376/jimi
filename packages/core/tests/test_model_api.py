@@ -136,3 +136,18 @@ def test_mistake_in_the_environment_is_reported(
         good = {"type": "openai", "model": "m"}
         assert client.put("/api/model", json=good).status_code == 409
         assert client.get("/api/health").status_code == 200
+
+
+def test_recent_runs_of_every_module_without_text(migrated_url: URL) -> None:
+    with client_for(migrated_url, jimi_test_model=True) as client:
+        assert client.get("/api/runs").json() == []
+        for model in ("normal", "error"):
+            client.post("/api/model/test", json={"type": "test", "model": model})
+        newest, oldest = client.get("/api/runs").json()
+    assert (newest["model"], newest["status"]) == ("error", "failed")
+    assert (oldest["module_id"], oldest["model"], oldest["status"]) == (
+        "core",
+        "normal",
+        "completed",
+    )
+    assert "single word" not in str([newest, oldest])

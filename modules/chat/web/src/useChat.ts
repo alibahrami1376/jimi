@@ -1,5 +1,5 @@
-import { ModuleRequestError } from "@jimi/web-sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ModuleRequestError, useOpenRequest } from "@jimi/web-sdk";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   createConversation,
@@ -82,6 +82,17 @@ export function useChat() {
     setSelected(id);
     if (id !== null && !live.has(id)) void loadThread(id);
   }
+
+  // A click on the Home card.
+  const request = useOpenRequest();
+  const openRequested = useEffectEvent((id: string) => {
+    open(id);
+    void loadList();
+  });
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the request comes from outside
+    if (request) openRequested(request.target);
+  }, [request]);
 
   /** Resolves once the server has the message, or with the reason why it does not. */
   async function send(text: string): Promise<SendProblem | null> {

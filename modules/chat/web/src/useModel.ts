@@ -1,3 +1,4 @@
+import { useWhenShown } from "@jimi/web-sdk";
 import { useCallback, useEffect, useState, type RefObject } from "react";
 
 import { getModel, type ModelState } from "./api";
@@ -15,18 +16,7 @@ export function useModel(page: RefObject<HTMLElement | null>) {
     getModel().then(setModel, () => undefined);
   }, []);
 
-  useEffect(() => {
-    if (!page.current) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) refresh();
-    });
-    observer.observe(page.current);
-    window.addEventListener("focus", refresh);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("focus", refresh);
-    };
-  }, [page, refresh]);
+  useWhenShown(page, refresh);
 
   const usable = model !== null && model.problem === null;
   useEffect(() => {

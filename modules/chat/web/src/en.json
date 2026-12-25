@@ -5,6 +5,7 @@
   "listFailed": "The conversations could not be loaded.",
   "threadFailed": "This conversation could not be loaded.",
   "list": "Conversations",
+  "recent": "Recent conversations",
   "new": "New chat",
   "untitled": "New chat",
   "noConversations": "Your conversations will appear here.",

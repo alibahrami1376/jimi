@@ -78,6 +78,8 @@ The first value is the module's id: 2 to 40 lowercase letters, digits or `_`, st
 
 A module that talks to the model, reads its runs or keeps settings asks for `models:use`, `runs:read` or `settings:use` in its manifest. `modules/chat` is an example.
 
+A module can also show a card on the Home page, through `homeCard` in its `web/src/index.tsx`. Home itself lists the latest runs of all modules.
+
 To remove a module, stop Jimi, delete its folder, and run `corepack pnpm install` and `uv sync`. Its data stays in its database schema until you drop that yourself.
 
 ## Components

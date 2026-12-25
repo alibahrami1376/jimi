@@ -64,6 +64,22 @@ class RunRecorder:
             logger.error("The end of run %s could not be recorded", run_id)
 
 
+class RecentRun(Run):
+    module_id: str
+
+
+async def list_all_recent(engine: AsyncEngine, *, limit: int) -> list[RecentRun]:
+    """Return the runs of every module, newest first."""
+    query = (
+        select(*RUN_COLUMNS, runs.c.module_id)
+        .order_by(runs.c.started_at.desc(), runs.c.id)
+        .limit(limit)
+    )
+    async with core_transaction(engine) as connection:
+        rows = (await connection.execute(query)).mappings().all()
+    return [RecentRun.model_validate(dict(row)) for row in rows]
+
+
 class ModuleRuns:
     """Implements ``jimi_sdk.RunReader`` for one module."""
 

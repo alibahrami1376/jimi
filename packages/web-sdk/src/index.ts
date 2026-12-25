@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { createContext, use, useEffect, useEffectEvent, type ComponentType, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 /** Text by key. Values may hold `{{name}}` placeholders. */
@@ -13,9 +13,53 @@ export interface WebModule {
   /** Address of the page, for example `/notes`. */
   route: `/${string}`;
   page: ComponentType;
-  /** Optional content for a card on the Home page. */
+  /** Optional content for a card on the Home page. The shell adds the frame and the name. */
   homeCard?: ComponentType;
   messages: { en: Messages };
+}
+
+/** Set by the shell around each Home card. */
+export const OpenPageContext = createContext<(target?: string) => void>(() => undefined);
+
+/**
+ * For a Home card: opens the module's own page in its tab. The page gets `target`, for example
+ * the id of an item, from `useOpenRequest`.
+ */
+export const useOpenPage = () => use(OpenPageContext);
+
+export interface OpenRequest {
+  target: string;
+}
+
+/** Set by the shell around each page. */
+export const OpenRequestContext = createContext<OpenRequest | null>(null);
+
+/** For a page: what its Home card last asked for. Every click makes a new object. */
+export const useOpenRequest = () => use(OpenRequestContext);
+
+/**
+ * Calls `onShown` each time the element comes into view, and when the window gets the focus.
+ * Hidden tabs stay mounted, so this is the moment to read again what may have changed.
+ */
+export function useWhenShown(element: RefObject<HTMLElement | null>, onShown: () => void) {
+  const shown = useEffectEvent(onShown);
+  useEffect(() => {
+    if (!element.current) return;
+    let visible = false;
+    const observer = new IntersectionObserver((entries) => {
+      visible = entries.at(-1)?.isIntersecting ?? false;
+      if (visible) shown();
+    });
+    const onFocus = () => {
+      if (visible) shown();
+    };
+    observer.observe(element.current);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [element]);
 }
 
 export function defineModule(module: WebModule): WebModule {

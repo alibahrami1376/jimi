@@ -1,3 +1,4 @@
+import { OpenPageContext, OpenRequestContext } from "@jimi/web-sdk";
 import { loadText } from "@jimi/web-sdk/testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -277,4 +278,49 @@ test("closing the page closes the connection, so the server can stop the reply",
   await send("hello");
   cleanup();
   expect(api.aborted).toBe(true);
+});
+
+test("the Home card lists recent conversations, and the page opens the one asked for", async () => {
+  const HomeCard = module.homeCard;
+  if (!HomeCard) throw new Error("no card");
+  for (let n = 1; n <= 6; n++) {
+    api.threads.set(`c${String(n)}`, {
+      title: `Talk ${String(n)}`,
+      messages: [message({ text: `answer ${String(n)}` })],
+    });
+  }
+  const open = vi.fn();
+  render(
+    <OpenPageContext value={open}>
+      <HomeCard />
+    </OpenPageContext>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Talk 2" }));
+  expect(open).toHaveBeenCalledWith("c2");
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  cleanup();
+
+  const page = (target: string) => (
+    <OpenRequestContext value={{ target }}>
+      <Page />
+    </OpenRequestContext>
+  );
+  const { rerender } = render(page("c2"));
+  await screen.findByText("answer 2");
+  rerender(page("c3"));
+  await screen.findByText("answer 3");
+});
+
+test("the Home card says when there is nothing, or when it cannot be loaded", async () => {
+  const HomeCard = module.homeCard;
+  if (!HomeCard) throw new Error("no card");
+  render(<HomeCard />);
+  await screen.findByText("Your conversations will appear here.");
+  cleanup();
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response("", { status: 503 })));
+  render(<HomeCard />);
+  await screen.findByRole("alert");
+  vi.stubGlobal("fetch", api.fetch);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("Your conversations will appear here.");
 });

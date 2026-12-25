@@ -14,6 +14,18 @@ export interface ModuleInfo {
     | null;
 }
 
+/** The record of one model call. `null` is unknown. */
+export interface RecentRun {
+  id: string;
+  module_id: string;
+  model: string;
+  status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
+  started_at: string;
+  duration_ms: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+}
+
 export interface AppSettings {
   theme: Theme;
 }
@@ -83,6 +95,8 @@ export const listModules = () => call<ModuleInfo[]>("/api/modules");
 
 export const switchModule = (id: string, enabled: boolean) =>
   call<ModuleInfo>(`/api/modules/${id}`, "PATCH", { enabled });
+
+export const listRuns = () => call<RecentRun[]>("/api/runs");
 
 export const getSettings = () => call<AppSettings>("/api/settings");
 

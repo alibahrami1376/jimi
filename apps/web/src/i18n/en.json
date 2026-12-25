@@ -6,6 +6,32 @@
     "hint": "Delete closes the tab. Control, Shift and an arrow key move it."
   },
   "home": { "title": "Home" },
+  "runs": {
+    "heading": "Recent runs",
+    "loading": "Loading the runs…",
+    "empty": "No runs yet. Every call to a model appears here, without its text.",
+    "failed": "The runs could not be loaded.",
+    "retry": "Try again",
+    "core": "Connection test",
+    "unknown": "Unknown",
+    "seconds": "{{seconds}} s",
+    "column": {
+      "module": "Module",
+      "model": "Model",
+      "status": "Status",
+      "time": "Time",
+      "input": "Input tokens",
+      "output": "Output tokens",
+      "started": "Started"
+    },
+    "status": {
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed",
+      "cancelled": "Stopped",
+      "interrupted": "Interrupted"
+    }
+  },
   "status": {
     "heading": "System status",
     "api": "API",
