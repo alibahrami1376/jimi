@@ -55,6 +55,26 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  # Uses the whole app in the Chrome that the runner already has.
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+      TEST_DATABASE_URL: postgresql+asyncpg://jimi:ci-only@127.0.0.1:5432/jimi_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: uv sync --locked --all-packages
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:e2e
+
   # Creates a throwaway module, so that templates/module cannot stop working unnoticed.
   template:
     runs-on: ubuntu-latest

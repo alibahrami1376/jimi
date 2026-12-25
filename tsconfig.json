@@ -21,6 +21,7 @@
     "apps/*/vite.config.ts",
     "packages/*/src",
     "modules/*/web/src",
+    "e2e",
     "vitest.config.ts"
   ]
 }
