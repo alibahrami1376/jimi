@@ -246,11 +246,15 @@ test("without the API the tabs are kept for later", async () => {
   );
   apiIsDown = true;
   render(<App />);
-  await screen.findByText(i18n.t("modules.loadFailed"));
+  await screen.findByText(i18n.t("runs.failed")); // Home offers its own "Try again"
+  const alert = screen
+    .getAllByRole("alert")
+    .find((one) => one.textContent.includes(i18n.t("modules.loadFailed")));
+  if (!alert) throw new Error("the missing modules are not reported");
   expect(tabNames()).toEqual(["Home"]);
 
   apiIsDown = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
   await screen.findByLabelText("note");
   expect(tabNames()).toEqual(["Home", "The notes"]);
 });
