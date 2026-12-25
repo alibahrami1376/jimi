@@ -2,34 +2,51 @@
 
 A modular AI workspace for building, learning, and running agents.
 
-Version 0.1.0 is in progress. So far there is an app shell with tabs, themes and switchable modules, a chat with the model you connect, and a command that creates a module.
+Version 0.1.0 has an app shell with tabs, themes and switchable modules, a chat with the model you connect, a record of every model call, and a command that creates a module. [CHANGELOG.md](CHANGELOG.md) has the details.
 
-## Quick start (Windows, PowerShell)
+## Install on Windows
+
+Everything runs on your own computer. Type the commands in PowerShell.
 
 You need [Git](https://git-scm.com), [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org) 24.15 or later 24.x (it includes Corepack), and PostgreSQL 16. uv downloads the right Python itself, and Corepack the right pnpm.
 
-1. Install the dependencies:
+1. Get the code. Run every later command in this folder.
+
+   ```powershell
+   git clone https://github.com/alibahrami1376/jimi
+   cd jimi
+   ```
+
+2. Install the dependencies:
 
    ```powershell
    uv sync
    corepack pnpm install
    ```
 
-2. Create two empty databases, `jimi` and `jimi_test`, owned by a role named `jimi` that is not a superuser. If you have no PostgreSQL, see [Optional: PostgreSQL in Docker](#optional-postgresql-in-docker).
+3. Create a role and two empty databases. Run this as a PostgreSQL administrator, in pgAdmin or `psql`, one line at a time, with a password of your own:
 
-3. Copy the example settings, then put your password in both URLs in `.env`. Git ignores this file. Percent-encode special characters in the password.
+   ```sql
+   CREATE ROLE jimi LOGIN PASSWORD 'your-password';
+   CREATE DATABASE jimi OWNER jimi;
+   CREATE DATABASE jimi_test OWNER jimi;
+   ```
+
+   `jimi_test` is only for the tests. If you have no PostgreSQL, see [Optional: PostgreSQL in Docker](#optional-postgresql-in-docker).
+
+4. Copy the example settings, then put your password in both URLs in `.env`. Git ignores this file. Percent-encode special characters in the password.
 
    ```powershell
    Copy-Item .env.example .env
    ```
 
-4. Prepare the database. Run this again after every update and after adding a module:
+5. Prepare the database:
 
    ```powershell
    uv run jimi migrate
    ```
 
-5. Start the API and the web page. Ctrl+C stops both; answer `Y` if Windows asks to terminate the batch job.
+6. Start the API and the web page. Ctrl+C stops both; answer `Y` if Windows asks to terminate the batch job.
 
    ```powershell
    corepack pnpm dev
@@ -37,7 +54,28 @@ You need [Git](https://git-scm.com), [uv](https://docs.astral.sh/uv/), [Node.js]
 
 Open <http://127.0.0.1:5173>. The API is on <http://127.0.0.1:8000>, with its health at `/api/health`. The API restarts and the page refreshes when you change code; after changes to `.env`, stop and start Jimi yourself. Both accept connections from this computer only. To use other ports, set `JIMI_API_PORT` and `JIMI_WEB_PORT` before you start.
 
-Run every command from the repository root.
+To try it at once without a key, use the [test model](#connect-a-model).
+
+### Update
+
+Stop Jimi, then:
+
+```powershell
+git pull
+uv sync
+corepack pnpm install
+uv run jimi migrate
+```
+
+### If something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| The modules could not be loaded, right after the start | The API needs a few seconds longer than the page. Press **Try again**. |
+| The API cannot reach the database | Check that PostgreSQL is running, and the password and port in `DATABASE_URL`. |
+| The database is not reachable or not migrated | Run `uv run jimi migrate`. |
+| Port 5173 or 8000 is already in use | Another Jimi may still be running. Close it, or use other ports. |
+| A key is not set, although it is in `.env` | Stop Jimi and start it again. |
 
 ## Connect a model
 
@@ -100,9 +138,12 @@ corepack pnpm lint
 corepack pnpm typecheck
 corepack pnpm test
 corepack pnpm build
+corepack pnpm test:e2e
 ```
 
-The Python tests use `TEST_DATABASE_URL` and **erase the `core` schema and every module's schema in it**. They refuse any database whose name does not end in `_test`.
+The last one starts all of Jimi on ports 8011 and 5184 and uses it in the Microsoft Edge that comes with Windows, with the test model.
+
+The tests use `TEST_DATABASE_URL` and refuse any database whose name does not end in `_test`. The Python tests **erase the `core` schema and every module's schema in it**, so do not run them at the same time as the end-to-end test.
 
 ## Optional: PostgreSQL in Docker
 
@@ -123,5 +164,6 @@ docker compose exec db createdb -U jimi jimi_test
 | `packages/web-sdk` | `@jimi/web-sdk`: the contract for a module's web page. |
 | `apps/web` | The shell: sidebar, tabs, Home, Modules and Settings. Its text is in `src/i18n/en.json`. |
 | `modules` | One folder per module. |
+| `e2e` | A test of the whole app in a real browser. |
 | `templates/module` | What a new module starts from. |
 | `docs/adr` | Why things are the way they are. |
