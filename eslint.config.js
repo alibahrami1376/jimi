@@ -10,7 +10,7 @@ export default defineConfig([
   js.configs.recommended,
   {
     files: ["scripts/*.mjs"],
-    languageOptions: { globals: { process: "readonly" } },
+    languageOptions: { globals: { process: "readonly", console: "readonly", setTimeout: "readonly", clearTimeout: "readonly" } },
   },
   {
     files: ["**/*.{ts,tsx}"],

@@ -35,7 +35,7 @@ You need [Git](https://git-scm.com), [uv](https://docs.astral.sh/uv/), [Node.js]
    corepack pnpm dev
    ```
 
-Open <http://127.0.0.1:5173>. The API is on <http://127.0.0.1:8000>, with its health at `/api/health`. Both restart or refresh when you change code, and both accept connections from this computer only. To use other ports, set `JIMI_API_PORT` and `JIMI_WEB_PORT` before you start.
+Open <http://127.0.0.1:5173>. The API is on <http://127.0.0.1:8000>, with its health at `/api/health`. The API restarts and the page refreshes when you change code; after changes to `.env`, stop and start Jimi yourself. Both accept connections from this computer only. To use other ports, set `JIMI_API_PORT` and `JIMI_WEB_PORT` before you start.
 
 Run every command from the repository root.
 
